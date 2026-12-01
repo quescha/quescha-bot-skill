@@ -461,7 +461,7 @@ A side benefit of the right order: the file-saving scenario hangs on the media b
 TEMPLATES [ ] AND VARIABLES #{ } IN JS CODE — ONLY IN QUOTES AND ONLY FOR SAFE VALUES. The engine substitutes them into the code text BEFORE execution (indexes like x[i] are left alone), so a template without quotes lands in the source as it is:
 varstore['num'] = [CurrentYear].toString() + [CurrentMonthNormal] + '-' + [GenNum4];
 turns into 2026.toString() + 08 + '-' + 4821 — a JS syntax error. The action fails AS A WHOLE: neither the line with the number nor anything after it in the same code runs. From outside it looks as if the scenario worked, but the variables are empty.
-CORRECT: in quotes — var num = '[CurrentYear]' + '[CurrentMonthNormal]' + '-[GenNum4]', var now = '[CurrentDate]|[CurrentTime]', var who = '[ClientID]'. A TEMPLATE RIGHT AFTER A LATIN LETTER, "]" OR ")" IS AN ARRAY INDEX (x[i], by[id], x[ClientID], m[i][ClientID]): the substitution in code protects it and does not substitute it. The date, time and number templates — [CurrentDate], [CurrentTime], [CurrentDay], [CurrentWeekDay], [CurrentMonth], [CurrentMonthNormal], [CurrentYear], [NextDate], [Date], [ClientID], [Messenger], [BotID], [GenNum4] — are substituted after a space following a letter or "]" and right next to each other: '[CurrentDate] [CurrentTime]', 'at [CurrentTime]', '[CurrentYear][CurrentMonthNormal]'. Other templates after a Latin letter, "]" or ")" are not substituted even after a space — put them after a quote or a punctuation mark. This is allowed for what never contains quotes or line breaks: dates, time, numbers, ClientID, Messenger, BotID.
+CORRECT: in quotes — var num = '[CurrentYear]' + '[CurrentMonthNormal]' + '-[GenNum4]', var now = '[CurrentDate]|[CurrentTime]', var who = '[ClientID]'. A TEMPLATE RIGHT AFTER A LATIN LETTER, "]" OR ")" IS AN ARRAY INDEX (x[i], by[id], x[ClientID], m[i][ClientID]): the substitution in code protects it and does not substitute it. The date, time and number templates — [CurrentDate], [CurrentTime], [CurrentDay], [CurrentWeekDay], [CurrentMonth], [CurrentMonthNormal], [CurrentYear], [NextDate], [Date], [ClientID], [Messenger], [BotID], [GenNum4] — are substituted after a space following a letter or "]" and right next to each other: '[CurrentDate] [CurrentTime]', 'at [CurrentTime]', '[CurrentYear][CurrentMonthNormal]'. Other templates after a Latin letter, "]" or ")" are not substituted even after a space — put them after a quote or a punctuation mark. This is allowed for what never contains quotes or line breaks: dates, time, numbers, ClientID, Messenger, BotID. A SEPARATE TRAP: `[id]` after a CYRILLIC name is not protected: `было[id]` becomes `было<ClientID>` and breaks the action. Use a Latin array/object name for this dynamic index: `seen[id]`; do not put a Cyrillic name directly before `[id]`.
 NEVER SUBSTITUTE PEOPLE'S TEXT INTO CODE — neither in quotes nor without: [Answer], [AnswerID(blockid)], [FullName], [UserName], #{text_in} and any variable with human input. An apostrophe or a line break in the text breaks the quotes — the action fails as a whole. Collect such text into a variable in a separate step ("Data operations" → variable = [Answer]), and read varstore['…'] in the code.
 
 A JS CODE LINE THAT STARTS WITH A BRACKET — WITH A SEMICOLON IN FRONT. JavaScript does not insert a semicolon before "(" and "[", so the two lines
@@ -3704,7 +3704,7 @@ qb.cfg.ai({ question: "Answer the client: #{question}", answervar: "answer",
     both the address and the model. So WITHOUT A KEY DO NOT GIVE name and model — they
     change nothing, and mislead the client.
     With the client's key in token the named provider works, and the client pays it
-    directly: Grok | ChatGPT | DeepSeek | Kimi | RouterAI | AITunnel | LowRouter | LLMRouter |
+    directly: Grok | ChatGPT | DeepSeek | Kimi | MiniMax | RouterAI | AITunnel | LowRouter | LLMRouter |
     Tokenly | Provod | YandexGPT | Claude | Gemini.
     Without a key the types Assistant, Image, «Аудио в текст» and «Анализ
     аудио» DO NOT WORK — Grok does not replace them. If such a type is needed, warn in the name of the block
@@ -3722,6 +3722,11 @@ qb.cfg.ai({ question: "Answer the client: #{question}", answervar: "answer",
     as an exact identifier from its catalog (GET /v1/models): an invented
     name silently leads the request nowhere. There is no default — an empty model field
     means the action does not run. Do not take pictures and sound from it either.
+    MiniMax is called directly, without a proxy. Empty model — MiniMax-M3.1-Flash;
+    another documented option is MiniMax-M3. Response uses MiniMax Responses API.
+    Its previous_response_id is currently ignored: with checkcontext the action sends
+    the full conversation history in input and sets store: false. Completion uses
+    chat/completions. Do not use its language model for Image or audio generation.
     type: Response | Completion | Ответ по файлу | Assistant | Image |
           Анализ изображения | Аудио в текст | Анализ аудио.
     (The Russian type names are engine values — write them exactly like this: «Ответ по файлу» —
