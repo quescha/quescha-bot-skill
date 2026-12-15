@@ -138,8 +138,21 @@ function run (datapath, opts) {
     return externalById[ref.value] || externalByName[ref.label] || null
   }
 
+  const commonScenarios = new Set()
   const incoming = {}
   for (const m of bot.messages) {
+    let every = m.actionseveryone
+    if (typeof every === 'string' && every) {
+      try { every = JSON.parse(every) } catch (e) {
+        err('шаг «' + m.name + '»: неверный JSON actionseveryone')
+        every = null
+      }
+    }
+    const common = scenOf(every)
+    if (every && (!common || String(common.id) !== String(every.value))) {
+      err('шаг «' + m.name + '»: actionseveryone зовёт отсутствующий сценарий «' + (every.label || every.value) + '»')
+    }
+    if (common) commonScenarios.add(common.name)
     const arr = blocksOf[m.id]
     const local = new Set(arr.map(b => b.id))
     for (const b of arr) {
@@ -230,7 +243,7 @@ function run (datapath, opts) {
       }
       // [External] и [Actions] — один и тот же шаблон: substitution.js
       // подставляет на их место сообщение сценария
-      if ((b.text.includes('[Actions]') || b.text.includes('[External]')) && !b.externalbefore) {
+      if ((b.text.includes('[Actions]') || b.text.includes('[External]')) && !b.externalbefore && !common) {
         err('блок «' + b.name + '»: в тексте [Actions], но сценарий действий не назначен')
       }
       // Пустые блоки запрещены: конструктор такой блок не сохранит.
@@ -811,7 +824,7 @@ function run (datapath, opts) {
 
   // Сценарий живой, если его зовёт блок (до отправки или на переходе), либо
   // он сам ждёт данные снаружи — тогда его запускает вебхук, а не блок
-  const usedScenarios = new Set()
+  const usedScenarios = new Set(commonScenarios)
   for (const m of bot.messages) {
     for (const b of blocksOf[m.id]) {
       if (scenOf(b.externalbefore)) usedScenarios.add(scenOf(b.externalbefore).name)

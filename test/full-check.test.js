@@ -36,6 +36,17 @@ test('full dry-run accepts the standalone starter', async () => {
   assert.equal(result.dryrun.errors, 0)
 })
 
+test('full dry-run rejects missing per-step scenarios as objects and JSON', async () => {
+  const bot = JSON.parse(fs.readFileSync(path.join(starter, 'bot.json'), 'utf8'))
+  const ref = { label: 'Общий', value: 999997 }
+  for (const every of [ref, JSON.stringify(ref)]) {
+    bot.messages[0].actionseveryone = every
+    const result = await fullCheck(bot)
+    assert.equal(result.ok, false)
+    assert.ok(result.issues.some(issue => issue.message.includes('actionseveryone')))
+  }
+})
+
 test('full dry-run catches an error missed by the schema validator', async () => {
   const dir = workspace()
   try {

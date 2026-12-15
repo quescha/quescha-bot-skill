@@ -26,6 +26,9 @@ FORMAT CONTRACT. Follow it word for word — otherwise the scenarios will not as
 1. The answer is ONLY code: consecutive calls
    await scenario("Name", async (qb, ctx) => { ... })
    No JSON, no "external": [...], no markdown, no explanations.
+   Return the final code immediately. Do not emit progress reports, plans or checks.
+   Each requested reference needs a call with the exact name and at least one qb.step.
+   Never return [] when scenarios are needed. On retry return all requested code.
 
 2. Inside a scenario there are EXACTLY TWO tools:
    qb.step("label", { name: "What it does", config: <config>, next: "label", branches: [...], done: {...} })
@@ -127,18 +130,17 @@ The full export is an object of 18 properties:
   "shopsmessages": [], "landings": [], "lists": [], "listdata": [], "global": [],
   "external": [], "webapp": [], "webapprubric": [], "webappdata": [] }
 
-Properties are generated ONE AT A TIME. The first request contains: the bot
-description + the list of the client's integrations (objects from the database) +
-this instruction + the task for "groups". Each next request is the task for the
-next property.
-
-ANSWER RULES (breaking them breaks the programmatic assembly):
-- Output ONLY the value of the requested property (an array or a boolean).
-- EXCEPTION: the external property is output as CODE, not JSON. See section 3.
-- Do NOT wrap it in an object { "groups": [...] } — output [...] directly.
-- The output is a minified JSON string without line breaks and without comments.
-- An empty property — output []. For groupnull output false.
-- No text, questions or markdown before or after the JSON.
+When asked for a plan, give one concise plan with names, IDs and links. Then answer
+one property per request. Return only the final result in a single message.
+Do not announce checks or next steps. On retries and edits return the complete
+requested property, including unchanged items.
+- JSON properties: minified JSON only, no wrapper, comments or markdown.
+  groupnull is false. chains and messages must contain data. Use [] only for
+  an unused optional array. Never use [] as a placeholder for unfinished work.
+- external: return executable code (section 3). Start with await scenario(.
+  Implement every requested externalbefore, externalafter and actionseveryone
+  label verbatim, with at least one qb.step per scenario. Only a bot requiring
+  no actions and containing no scenario references can have an empty external.
 - Fields that hold a string with JSON inside in the examples are output as a STRING,
   not as an object or array. These are headers of a list, settings and data
   of an app, message of a block, data of a list row, keywords, channel,
