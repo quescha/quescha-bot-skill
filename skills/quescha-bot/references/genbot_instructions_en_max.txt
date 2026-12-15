@@ -2677,6 +2677,7 @@ by _listItemIds. There is no need to put replace there: it is designed for ONE
 screen message and with a batch of messages does not work as expected.
 
 A STEP THAT WAITS FOR AN ANSWER MUST BE A SCENARIO ONE (scenario: true).
+MANDATORY before returning messages: check EVERY step containing a block array, even a single start block. Set "scenario": true (boolean) on the step itself beside message and BotChainId. Never omit it or use false or the string "true". scenariotype cannot replace this flag.
 For a non-scenario message the engine does not look at conditionlist at all: neither answer
 intake, nor conditions, nor tags work — only the text goes to the bot.
 Make non-scenario only what is simply sent and waits for nothing.

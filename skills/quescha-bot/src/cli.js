@@ -8,6 +8,36 @@ const {
   runMutations, checkBot, summarize
 } = require('./workspace')
 
+async function inspect (archive, root, expected) {
+  const entries = readZip(archive)
+  const data = entries.find(x => x.name === 'data.txt')
+  if (!data) throw new Error('В архиве нет data.txt')
+  if (expected !== undefined && data.data.toString('utf8') !== expected) throw new Error('data.txt отличается от проверенной сборки')
+  const bot = JSON.parse(data.data.toString('utf8'))
+  const files = new Set(entries.filter(e => !e.name.endsWith('/')).map(e => e.name))
+  const validation = await checkBot(root, bot, files)
+  return { entries: entries.map(x => ({ name: x.name, bytes: x.data.length })), ...validation, summary: summarize(bot) }
+}
+
+async function publish (root, target, bot) {
+  const text = JSON.stringify(bot)
+  const dir = path.dirname(target)
+  fs.mkdirSync(dir, { recursive: true })
+  const tmp = fs.mkdtempSync(path.join(dir, '.quescha-'))
+  const file = path.join(tmp, 'candidate.zip')
+  try {
+    const archive = writeBotArchive(file, bot, path.join(root, 'upload'))
+    const checked = await inspect(file, root, text)
+    if (!checked.ok) return { ...checked, stage: 'inspect' }
+    fs.writeFileSync(path.join(root, 'data.txt'), text, 'utf8')
+    fs.renameSync(file, target)
+    return { ok: true, archive: { ...archive, output: target }, verified: true, summary: checked.summary }
+  } finally {
+    if (fs.existsSync(file)) fs.unlinkSync(file)
+    fs.rmdirSync(tmp)
+  }
+}
+
 const HELP = `Quescha Bot Skill — создание ZIP для импорта в Quescha
 
 Использование:
@@ -18,7 +48,8 @@ const HELP = `Quescha Bot Skill — создание ZIP для импорта �
   quescha-bot pack [папка] [--output файл.zip] [--json]
   quescha-bot build [папка] [--output файл.zip] [--json]
   quescha-bot unpack <архив.zip> <папка> [--force] [--json]
-  quescha-bot inspect <архив.zip> [--json]
+  quescha-bot inspect <архив.zip> [--workspace папка] [--json]
+  quescha-bot verify [--json]
 
 build = check + test + mutate + pack. Node.js 18+, сеть и API-ключи не нужны.`
 
@@ -34,6 +65,10 @@ async function main (args) {
     }
     let output
     switch (command) {
+      case 'verify': {
+        output = { command, ...require('./bundle').verify() }
+        break
+      }
       case 'init': {
         const dir = required(clean[1], 'Укажите папку: init <папка>')
         output = { ok: true, command, ...initWorkspace(dir, { name: option(clean, '--name'), slug: option(clean, '--slug'), force: clean.includes('--force') }) }
@@ -62,18 +97,18 @@ async function main (args) {
           output = { command, ok: false, stage: 'check', ...validation }
           break
         }
+        const config = require('./workspace').readConfig(root)
+        let coverage
         if (command === 'build') {
           const tests = await runTests(root, bot)
           if (!tests.ok) { output = { command, ok: false, stage: 'test', ...tests }; break }
           const mutations = await runMutations(root, bot)
           if (!mutations.ok) { output = { command, ok: false, stage: 'mutate', ...mutations }; break }
+          coverage = require('./review').coverage(config.requirements, tests, mutations)
+          if (!coverage.ok) { output = { command, stage: 'requirements', ...coverage }; break }
         }
-        const config = require('./workspace').readConfig(root)
         const target = path.resolve(option(clean, '--output') || path.join(root, 'dist', config.slug + '.zip'))
-        const text = JSON.stringify(bot)
-        fs.writeFileSync(path.join(root, 'data.txt'), text, 'utf8')
-        const archive = writeBotArchive(target, bot, path.join(root, 'upload'))
-        output = { ok: true, command, archive, validation, summary: summarize(bot) }
+        output = { command, validation, coverage, ...await publish(root, target, bot) }
         break
       }
       case 'unpack': {
@@ -86,11 +121,8 @@ async function main (args) {
       }
       case 'inspect': {
         const archive = required(clean[1], 'Укажите архив: inspect <архив.zip>')
-        const entries = readZip(archive)
-        const data = entries.find(x => x.name === 'data.txt')
-        if (!data) throw new Error('В архиве нет data.txt')
-        const bot = JSON.parse(data.data.toString('utf8'))
-        output = { command, archive: path.resolve(archive), entries: entries.map(x => ({ name: x.name, bytes: x.data.length })), ...await require('./full-check').fullCheck(bot), summary: summarize(bot) }
+        const workspace = clean.includes('--workspace') ? required(option(clean, '--workspace'), 'Укажите папку после --workspace') : undefined
+        output = { command, archive: path.resolve(archive), ...await inspect(archive, workspace) }
         break
       }
       default:
@@ -112,8 +144,11 @@ function print (output, json) {
   if (output.root) console.log(`Папка: ${output.root}`)
   if (output.archive && typeof output.archive === 'object') console.log(`ZIP: ${output.archive.output}\nРазмер: ${output.archive.bytes} байт; вложений: ${output.archive.files}`)
   if (output.summary) console.log(`Состав: ${output.summary.chains} цепочек, ${output.summary.blocks} блоков, ${output.summary.lists} списков, ${output.summary.scenarios} сценариев, ${output.summary.actions} действий`)
+  if (output.validation) print(output.validation, false)
+  if (output.coverage) console.log(output.coverage.tracked ? 'Проверено требований: ' + output.coverage.results.length : 'Связи требований с тестами не заданы')
+  if (output.verified) console.log('Итоговый ZIP проверен')
   if (Array.isArray(output.issues)) {
-    for (const issue of output.issues) console.log(`${issue.severity === 'error' ? 'ОШИБКА' : 'ЗАМЕЧАНИЕ'} ${issue.code} ${issue.path}: ${issue.message}`)
+    for (const issue of output.issues) console.log(`${issue.severity === 'error' ? 'ОШИБКА' : 'ЗАМЕЧАНИЕ'} ${issue.code} ${issue.path}: ${issue.message}${issue.acceptedReason ? " (обосновано: " + issue.acceptedReason + ")" : ""}`)
     console.log(`Проверка: ${output.errors} ошибок, ${output.warnings} замечаний`)
   }
   if (Array.isArray(output.results)) {

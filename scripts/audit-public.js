@@ -40,6 +40,9 @@ function isPatternDefinition (file) {
 }
 
 walk(root)
+const bundle = require('../skills/quescha-bot/src/bundle').verify()
+if (!bundle.ok) problems.push(bundle.message)
+if (bundle.version !== require('../package.json').version) problems.push('Версия комплекта отличается от package.json')
 if (problems.length) {
   console.error(problems.join('\n'))
   process.exitCode = 1

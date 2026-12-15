@@ -147,6 +147,10 @@ function writeBotArchive (output, bot, uploadDir) {
   if (archive.length > MAX_ARCHIVE_BYTES) throw new Error('Архив больше 100 МБ')
   fs.mkdirSync(path.dirname(output), { recursive: true })
   fs.writeFileSync(output, archive)
+  const actual = readZip(output)
+  if (actual.length !== entries.length || actual.some((e, i) => e.name !== entries[i].name || !e.data.equals(entries[i].data))) {
+    throw new Error('Содержимое ZIP отличается от исходных файлов')
+  }
   return { output, files: entries.length - 2, bytes: archive.length }
 }
 
@@ -161,4 +165,4 @@ function filesBelow (dir) {
   return out.sort()
 }
 
-module.exports = { createZip, readZip, writeBotArchive, crc32, safeEntryName }
+module.exports = { filesBelow, createZip, readZip, writeBotArchive, crc32, safeEntryName }

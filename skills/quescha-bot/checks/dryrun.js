@@ -97,6 +97,7 @@ function run (datapath, opts) {
   }
   for (const m of bot.messages) {
     const arr = JSON.parse(m.message)
+    if (Array.isArray(arr) && arr.length && m.scenario !== true) err('Шаг ' + m.id + ' с блоками требует scenario: true (boolean)')
     blocksOf[m.id] = arr
     const seen = {}
     for (const b of arr) {

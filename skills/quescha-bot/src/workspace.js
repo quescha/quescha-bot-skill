@@ -2,6 +2,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const { saveInventory, review } = require('./review')
 const { pathToFileURL } = require('url')
 
 const DEFAULT_CONFIG = {
@@ -47,6 +48,12 @@ function initWorkspace (dir, options = {}) {
   fs.mkdirSync(path.join(root, 'upload'), { recursive: true })
   const file = configPath(root)
   const config = Object.assign({}, DEFAULT_CONFIG, readJson(file))
+  config.requirements = [{
+    id: 'contact',
+    description: 'Телефон кофейни доступен из карточки контактов',
+    test: 'Телефон вынесен в глобальную переменную и используется',
+    mutation: 'Телефон остался пустым'
+  }]
   if (options.name) config.name = options.name
   if (options.slug) config.slug = options.slug
   else if (options.name) config.slug = slugify(options.name)
@@ -71,12 +78,13 @@ function importWorkspace (archive, dir, entries, options = {}) {
     fs.writeFileSync(target, entry.data)
   }
   const name = bot.groups && bot.groups[0] && bot.groups[0].name ? bot.groups[0].name : 'Imported Quescha bot'
-  const config = Object.assign({}, DEFAULT_CONFIG, { name, slug: options.slug || slugify(name) })
+  const config = Object.assign({}, DEFAULT_CONFIG, { name, slug: options.slug || slugify(name), imported: true })
   fs.writeFileSync(configPath(root), JSON.stringify(config, null, 2) + '\n', 'utf8')
   fs.writeFileSync(path.join(root, 'bot.json'), JSON.stringify(bot, null, 2) + '\n', 'utf8')
   fs.writeFileSync(path.join(root, 'tests.js'), genericTests(), 'utf8')
   fs.writeFileSync(path.join(root, 'mutations.js'), genericMutations(), 'utf8')
   fs.writeFileSync(path.join(root, '.gitignore'), 'dist/\ndata.txt\n', 'utf8')
+  saveInventory(root, bot, entries)
   return { root, config, bot }
 }
 
@@ -85,6 +93,7 @@ async function loadChecks (file) {
   const loaded = require(file)
   const checks = typeof loaded === 'function' ? await loaded() : loaded
   if (!Array.isArray(checks)) throw new Error(`${file} должен экспортировать массив проверок`)
+  if (new Set(checks.map(c => c?.name)).size !== checks.length) throw new Error(file + ' содержит повторяющиеся имена')
   return checks
 }
 
@@ -92,26 +101,33 @@ async function loadDryRunOptions (root, bot, config) {
   const file = path.join(root, config.dryrun)
   if (!fs.existsSync(file)) return {}
   const loaded = require(file)
-  const options = typeof loaded === 'function' ? await loaded(bot) : loaded
+  const options = typeof loaded === 'function' ? await loaded(structuredClone(bot)) : loaded
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error(`${file} должен экспортировать объект настроек dry-run`)
   return options
 }
 
-async function checkBot (root, bot) {
-  const config = readConfig(root)
-  const options = await loadDryRunOptions(root, bot, config)
-  return require('./full-check').fullCheck(bot, options)
+async function checkBot (root, bot, files) {
+  const config = root ? readConfig(root) : {}
+  const options = root ? await loadDryRunOptions(root, bot, config) : {}
+  if (!files) {
+    const upload = path.join(root, 'upload')
+    const paths = fs.existsSync(upload) ? require('./zip').filesBelow(upload) : []
+    files = new Set(paths.map(file => path.relative(root, file).split(path.sep).join('/')))
+  }
+  const validation = await require('./full-check').fullCheck(structuredClone(bot), options)
+  return review(validation, bot, config, files, root)
 }
 
 async function runTests (dir, bot) {
   const root = resolveWorkspace(dir)
   const config = readConfig(root)
   const checks = await loadChecks(path.join(root, config.tests))
+  if (!checks.length) throw new Error(config.tests + ': добавьте хотя бы один смысловой тест')
   const results = []
   for (const check of checks) {
-    if (!check || typeof check.name !== 'string' || typeof check.run !== 'function') throw new Error('Каждый тест: {name, run(bot, assert)}')
+    if (!check || typeof check.name !== 'string' || !check.name.trim() || typeof check.run !== 'function') throw new Error('Каждый тест: {name, run(bot, assert)}')
     try {
-      await check.run(bot, require('assert/strict'))
+      await check.run(structuredClone(bot), require('assert/strict'))
       results.push({ name: check.name, ok: true })
     } catch (e) {
       results.push({ name: check.name, ok: false, message: e.message })
@@ -123,27 +139,33 @@ async function runTests (dir, bot) {
 async function runMutations (dir, original) {
   const root = resolveWorkspace(dir)
   const config = readConfig(root)
+  const baseline = await checkBot(root, original)
+  if (!baseline.ok || !(await runTests(root, original)).ok) throw new Error('До мутаций исправьте проверки и тесты исходного бота')
   const mutations = await loadChecks(path.join(root, config.mutations))
   if (!mutations.length) throw new Error('mutations.js пуст: добавьте хотя бы одну контрольную поломку')
   const results = []
   for (const mutation of mutations) {
-    if (!mutation || typeof mutation.name !== 'string' || typeof mutation.mutate !== 'function') throw new Error('Каждая мутация: {name, mutate(bot)}')
-    const bot = JSON.parse(JSON.stringify(original))
+    if (!mutation || typeof mutation.name !== 'string' || !mutation.name.trim() || typeof mutation.mutate !== 'function') throw new Error('Каждая мутация: {name, mutate(bot)}')
+    const bot = structuredClone(original)
     const caughtBy = []
     let setupError = null
     try {
       await mutation.mutate(bot)
+      if (require('node:util').isDeepStrictEqual(original, bot)) {
+        results.push({ name: mutation.name, ok: false, message: 'Мутация ничего не изменила' })
+        continue
+      }
       const validation = await checkBot(root, bot)
       if (!validation.ok) {
         const codes = validation.issues.filter(x => x.severity === 'error').map(x => x.code)
         caughtBy.push(...new Set(codes))
-        if (mutation.expect && !codes.includes(mutation.expect)) {
-          results.push({ name: mutation.name, ok: false, message: `Ожидалась ${mutation.expect}, получены ${codes.join(', ')}` })
-          continue
-        }
       }
       const tests = await runTests(root, bot)
       for (const test of tests.results.filter(x => !x.ok)) caughtBy.push(`test:${test.name}`)
+      if (mutation.expect && !caughtBy.includes(mutation.expect)) {
+        results.push({ name: mutation.name, ok: false, message: 'Ожидалась ' + mutation.expect + ', получены ' + caughtBy.join(', ') })
+        continue
+      }
       if (!caughtBy.length) results.push({ name: mutation.name, ok: false, message: 'Поломка не поймана ни валидатором, ни тестами' })
       else results.push({ name: mutation.name, ok: true, caughtBy })
     } catch (e) {

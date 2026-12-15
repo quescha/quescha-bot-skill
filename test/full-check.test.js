@@ -27,6 +27,16 @@ function addUnknownFunction (dir) {
   fs.writeFileSync(file, JSON.stringify(bot, null, 2))
 }
 
+test('block steps require boolean scenario true', async () => {
+  for (const value of [undefined, false, 'true']) {
+    const bot = JSON.parse(fs.readFileSync(path.join(starter, 'bot.json'), 'utf8'))
+    bot.messages[0].scenario = value
+    const result = await fullCheck(bot)
+    assert.equal(result.ok, false)
+    assert.match(JSON.stringify(result.issues), /scenario: *true/)
+  }
+})
+
 test('full dry-run accepts the standalone starter', async () => {
   const bot = JSON.parse(fs.readFileSync(path.join(starter, 'bot.json'), 'utf8'))
   const result = await fullCheck(bot)
