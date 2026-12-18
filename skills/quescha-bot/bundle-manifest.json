@@ -1,7 +1,7 @@
 {
   "version": "0.3.0",
   "files": {
-    "SKILL.md": "deea3dd34f3cc6bd6f2bf159bd40b668630902d81b4cb0697307a5c241da55e0",
+    "SKILL.md": "33458eb2da531088e08f9e76623da52ba3069d02070ba142166cce0543599f4d",
     "assets/examples/booking/README.md": "581e13c8ce4b6c27be115e637b68cc8ce303b27c811928d8a1c2f55f69599b11",
     "assets/examples/booking/bot.config.json": "6a723af0d1be8d8093af32d6cd960ccb2df58f47c23fb815461ddb8b9717d25f",
     "assets/examples/booking/bot.json": "da0a511c71ce0a5f18aed3cf340c11e9552914400aa3c5cf25333f54e2398f0f",
@@ -30,7 +30,7 @@
     "references/genbot_instructions_ru_max.txt": "8b7533e3d0f1fd6f8ce21a3df6064d9b914bf42f14170c45118fc5ac1ac1df87",
     "references/generation-guide.md": "412559df80640b848076be7f85a852031303bcb8d60374b7b0c57d7bd953350e",
     "references/instruction-manifest.json": "1bf87ef61c329742cd5be829aff4789a7c032366650f208c0fb39954d315df07",
-    "references/planning.md": "d72fd18a03d74c2f40dded40bd4d7eb33f11801b00d06220cf7ab76caabefb19",
+    "references/planning.md": "2a41960747ab5e34bffa9e706ebdf6763e5b071eeb63fadb6d12eff32d0cbbf6",
     "references/traps.md": "91b0410db646a9194063dfce68015bd52672eca8690c5492474b483e6a0f93ec",
     "src/bundle.js": "c3d5146a4a910662a5737901191b44b18516a3590045992231b1ce820087c9ba",
     "src/cli.js": "0be1f0e4fa8458f3eec9569e4a302429ba4195ae3f9fe55e711a319b06b6f6fd",
