@@ -103,6 +103,14 @@ U+2060 и значения, похожие на арифметическое в�
 что без флага сохраняется конкретный ID. При установке готового бота `first` не должен теряться
 при подстановке выбранной интеграции.
 
+## WebApp/MiniApp: дизайн и ручная проверка
+
+Проектируйте основной сценарий сначала для телефона: читаемый текст и контраст, единые элементы, одно ясное главное действие на шаг, удобные для касания кнопки. Не допускайте горизонтальной прокрутки страницы и учитывайте тему и безопасные отступы мессенджера, где они доступны. Покажите нужные состояния загрузки, пустого результата, ошибки и успеха. При ожидании не отправляйте повторно; при исправимой ошибке сохраняйте безопасный ввод и подсказывайте, что сделать.
+
+Проверьте приложение из точного ZIP в локальном браузере на ширинах около 320 и 390 CSS px (и 1440 px, если предусмотрен десктоп). Пройдите основной путь до наблюдаемого результата и одно восстановление после сбоя; запишите SHA, размеры и результаты. В браузере можно проверить передачу тестового payload, но это не доказывает работу движка или оболочки мессенджера. После импорта владелец проверяет фактический возврат и оформление в используемых каналах.
+
+**Design and manual check (EN).** Design for phones first: readable type, sufficient contrast, consistent controls, one clear primary action per step, comfortable touch targets, and no horizontal page scrolling. Respect the host theme and safe-area insets where supported. Show relevant loading, empty, error, and confirmed success states; prevent duplicate submits while waiting and retain safe input on recoverable errors. Test the exact archive in a local browser at approximately 320 and 390 CSS px (1440 if desktop is supported), through the main flow and one recovery. Record the archive SHA, viewport sizes, and outcomes. Browser testing does not prove live Quescha or host behaviour; verify the actual return and UI in the target messenger after import.
+
 ## Мутации
 
 Проверяют сам набор проверок. Каждая поломка должна быть поймана валидатором с ожидаемым кодом или упавшим смысловым тестом. `build` останавливается при пропущенной мутации.

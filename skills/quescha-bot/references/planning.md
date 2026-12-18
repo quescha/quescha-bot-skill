@@ -9,4 +9,6 @@
 
 **English summary:** Treat the request as a floor, not a ceiling. Design the complete useful workflow, from real input to a result the next person can act on. State assumptions instead of inventing platform features. Test two distinct jobs after one setup and a changed condition that blocks or changes the action without losing valid work. Link outcomes to local checks and mutations, lock the plan, then build and inspect the ZIP. Only a post-import check in Quescha can verify the live conversation and integrations.
 
+Если нужен WebApp/MiniApp, до сборки спроектируйте мобильный путь и запланируйте [его визуальную и сценарную проверку](checks.md#webappminiapp-дизайн-и-ручная-проверка). / For a WebApp/MiniApp, plan the mobile flow and [its visual and behavioural checks](checks.md#webappminiapp-дизайн-и-ручная-проверка) before building.
+
 [Формат / Format](format.md) · [Проверки / Checks](checks.md) · [Автономный пример / Bundled example](../assets/examples/booking/README.md)
