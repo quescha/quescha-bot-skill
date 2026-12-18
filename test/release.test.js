@@ -125,6 +125,37 @@ test('business requirement must link the specific detecting test and mutation', 
   assert.equal(coverage(undefined).tracked, false)
 })
 
+test('workflow plan binds the brief to requirement tests and preserves the last confirmed ZIP', t => {
+  const { cli, read, write, file } = project(t, 'examples/booking')
+  const config = { ...read('bot.config.json'), coverageRequired: true }
+  write('bot.config.json', config)
+  assert.match(cli('build').message, /coverage.json/)
+  const plan = require('../skills/quescha-bot/references/coverage-example.json')
+  write('coverage.json', plan)
+  const preview = cli('plan')
+  assert.equal(preview.ok, true)
+  assert.equal(preview.contracts, 5)
+  assert.ok(preview.unquoted.some(fragment => fragment.includes('телефоном')))
+  assert.match(cli('build').message, /coverage.sha256/)
+  const lock = cli('plan', '--lock')
+  assert.equal(lock.digest, preview.digest)
+  assert.match(cli('pack').message, /build/)
+  const built = cli('build')
+  assert.equal(built.plan.digest, lock.digest)
+  const zip = built.archive.output
+  assert.equal(cli('inspect', zip).sha256, built.archive.sha256)
+  assert.deepEqual(readZip(zip).map(x => x.name).filter(n => n.startsWith('coverage')), [])
+  write('coverage.json', { ...plan, brief: plan.brief + ' Новое обещание' })
+  assert.match(cli('plan', '--lock').message, /Изменён/)
+  assert.match(cli('build').message, /Изменён/)
+  write('coverage.json', plan)
+  config.requirements[0].test = 'unrelated test'
+  write('bot.config.json', config)
+  assert.match(cli('build').message, /Изменён/)
+  assert.equal(cli('inspect', zip).sha256, built.archive.sha256)
+  assert.equal(fs.readFileSync(file('coverage.sha256'), 'utf8').trim(), lock.digest)
+})
+
 test('portable manifest detects missing files and mismatched instructions', t => {
   const { root, file, write, cli } = project(t)
   assert.equal(cli('verify').ok, true)

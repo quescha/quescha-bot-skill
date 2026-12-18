@@ -3,6 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { readZip, writeBotArchive } = require('./zip')
+const { workflow, hash } = require('../checks/workflow-coverage')
 const {
   loadBot, initWorkspace, importWorkspace, runTests,
   runMutations, checkBot, summarize
@@ -31,7 +32,7 @@ async function publish (root, target, bot) {
     if (!checked.ok) return { ...checked, stage: 'inspect' }
     fs.writeFileSync(path.join(root, 'data.txt'), text, 'utf8')
     fs.renameSync(file, target)
-    return { ok: true, archive: { ...archive, output: target }, verified: true, summary: checked.summary }
+    return { ok: true, archive: { ...archive, output: target, sha256: hash(fs.readFileSync(target)) }, verified: true, summary: checked.summary }
   } finally {
     if (fs.existsSync(file)) fs.unlinkSync(file)
     fs.rmdirSync(tmp)
@@ -42,6 +43,7 @@ const HELP = `Quescha Bot Skill — создание ZIP для импорта �
 
 Использование:
   quescha-bot init <папка> [--name "Название"] [--slug id]
+  quescha-bot plan [папка] [--lock] [--json]
   quescha-bot check [папка] [--json]
   quescha-bot test [папка] [--json]
   quescha-bot mutate [папка] [--json]
@@ -74,6 +76,14 @@ async function main (args) {
         output = { ok: true, command, ...initWorkspace(dir, { name: option(clean, '--name'), slug: option(clean, '--slug'), force: clean.includes('--force') }) }
         break
       }
+      case 'plan': {
+        const root = path.resolve(clean[1] && clean[1] !== '--lock' ? clean[1] : '.')
+        const { requirements } = require('./workspace').readConfig(root)
+        const lock = clean.includes('--lock')
+        const data = workflow(root, { required: true, requirements: requirements || [], design: requirements }, lock ? 'lock' : 'design')
+        output = { command, ok: true, ...data, message: (lock ? 'План зафиксирован' : 'План проверен') + ' SHA-256 ' + data.digest }
+        break
+      }
       case 'check': {
         const { root, bot } = await loadBot(clean[1] || '.')
         output = { command, ...await checkBot(root, bot), summary: summarize(bot) }
@@ -98,6 +108,8 @@ async function main (args) {
           break
         }
         const config = require('./workspace').readConfig(root)
+        const plan = workflow(root, { required: config.coverageRequired, requirements: config.requirements || [], design: config.requirements }, 'build')
+        if (plan && command === 'pack') throw Error('Для проекта с планом используйте build с тестами и мутациями')
         let coverage
         if (command === 'build') {
           const tests = await runTests(root, bot)
@@ -108,7 +120,7 @@ async function main (args) {
           if (!coverage.ok) { output = { command, stage: 'requirements', ...coverage }; break }
         }
         const target = path.resolve(option(clean, '--output') || path.join(root, 'dist', config.slug + '.zip'))
-        output = { command, validation, coverage, ...await publish(root, target, bot) }
+        output = { command, validation, coverage, plan, ...await publish(root, target, bot) }
         break
       }
       case 'unpack': {
@@ -122,7 +134,7 @@ async function main (args) {
       case 'inspect': {
         const archive = required(clean[1], 'Укажите архив: inspect <архив.zip>')
         const workspace = clean.includes('--workspace') ? required(option(clean, '--workspace'), 'Укажите папку после --workspace') : undefined
-        output = { command, archive: path.resolve(archive), ...await inspect(archive, workspace) }
+        output = { command, archive: path.resolve(archive), ...await inspect(archive, workspace), sha256: hash(fs.readFileSync(archive)) }
         break
       }
       default:
@@ -141,6 +153,7 @@ function print (output, json) {
   if (json) { console.log(JSON.stringify(output, null, 2)); return }
   if (output.help) console.log(output.help)
   if (output.message) console.log(output.message)
+  if (output.unquoted?.length) console.log('Сверьте вручную фрагменты вне цитат:', JSON.stringify(output.unquoted))
   if (output.root) console.log(`Папка: ${output.root}`)
   if (output.archive && typeof output.archive === 'object') console.log(`ZIP: ${output.archive.output}\nРазмер: ${output.archive.bytes} байт; вложений: ${output.archive.files}`)
   if (output.summary) console.log(`Состав: ${output.summary.chains} цепочек, ${output.summary.blocks} блоков, ${output.summary.lists} списков, ${output.summary.scenarios} сценариев, ${output.summary.actions} действий`)

@@ -27,6 +27,25 @@ function addUnknownFunction (dir) {
   fs.writeFileSync(file, JSON.stringify(bot, null, 2))
 }
 
+test('dry-run distinguishes a hidden token and unbounded history from a deliberate rolling window', async () => {
+  const { loadBot } = require('../skills/quescha-bot/src/workspace')
+  const { bot } = await loadBot(path.join(starter, '../examples/booking'))
+  const scenario = bot.external.find(s => s.name === 'Создать запись')
+  const actions = JSON.parse(scenario.actions)
+  const op = actions.flatMap(a => a.operations || []).find(o => o.oplistaction?.value === 'addrow')
+  op.oplistaction.value = 'editrow'
+  op.oplisteditpoles = [{ editop: { value: 'add' }, editpole: 'Статус', editpolevalue: 'Тест' }]
+  actions[0].jscode = { data: "var code = 'v[GenStr8]'" }
+  scenario.actions = JSON.stringify(actions)
+  const first = await fullCheck(bot)
+  assert.match(JSON.stringify(first.issues), /префикс скрывает GenStr/)
+  assert.match(JSON.stringify(first.issues), /последние 1000/)
+  actions[0].jscode.data = "var code = 'v' + '[GenStr8]'"
+  scenario.actions = JSON.stringify(actions)
+  const second = await fullCheck(bot, { appendWindows: [{ list: 'Записи', field: 'Статус', reason: 'Временная выборка с отдельным первоисточником' }] })
+  assert.ok(second.dryrun && !second.issues.some(i => /префикс скрывает GenStr|последние 1000/.test(i.message)))
+})
+
 test('block steps require boolean scenario true', async () => {
   for (const value of [undefined, false, 'true']) {
     const bot = JSON.parse(fs.readFileSync(path.join(starter, 'bot.json'), 'utf8'))

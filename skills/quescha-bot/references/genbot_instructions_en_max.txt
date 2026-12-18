@@ -1449,6 +1449,7 @@ The current date in the format dd.mm.yyyy
 
 [GenStrN]
 Generates a string of N characters. Contains the characters a-zA-Z0-9
+In a JS action write 'v' + '[GenStr8]' for a prefixed token. In 'v[GenStr8]' the engine protects the brackets as an array index even inside the string. Generate once, reuse the result and check that the same token survived storage and decoding.
 
 [GenNumN]
 Generates a digit string of N characters
@@ -3390,6 +3391,7 @@ qb.cfg.listEdit(ctx.lists["Orders"], filter,
                 [ { pole: "Status", op: "set", value: "paid" } ])
     change the selected rows. op: set — write, add — append to the cell,
     del — remove a value from the cell
+    For a literal or substituted value, add stores the first value in an empty cell, then produces an array retaining only the latest 1000 elements. It does not concatenate strings or increment a number. Never rely on it as the sole copy of required history. For a single serialized value use set, protect the version, read back and check conflicts and retention under real limits. A version filter alone does not guarantee atomicity.
 
 qb.cfg.listDelete(ctx.lists["Cart"], filter)
     delete the selected rows

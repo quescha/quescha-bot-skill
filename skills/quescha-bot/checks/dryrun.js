@@ -459,7 +459,16 @@ function run (datapath, opts) {
           }
         }
         for (const p of op.oplistsaveinvar || []) checkPole(where, lid, p.pole)
-        for (const p of op.oplisteditpoles || []) checkPole(where, lid, p.editpole)
+        for (const p of op.oplisteditpoles || []) {
+          checkPole(where, lid, p.editpole)
+          if (p.editop?.value !== 'add' || p.editcrosslistcheck) continue
+          const list = listById[lid].name
+          const window = (o.appendWindows || []).find(w => w.list === list && w.field === p.editpole)
+          if (!window || typeof window.reason !== 'string' || !window.reason.trim()) {
+            warn(where + ': listEdit add «' + list + '» / «' + p.editpole + '» хранит только последние 1000 значений. ' +
+              'Для единственной копии истории и счётчиков так нельзя. Для намеренного вытеснения укажите appendWindows с обоснованием.')
+          }
+        }
         for (const p of op.oplistcond || []) checkPole(where, lid, p.oplistpole)
         for (const p of op.oplistgetstring || []) if (p.pole) checkPole(where, lid, p.pole)
         if (op.sortcheck) checkPole(where, lid, op.sortlistpole)
@@ -1022,6 +1031,10 @@ function run (datapath, opts) {
       // движок подставляет шаблоны и переменные, затем выполняет
       // new Function('varstore', ...) — см. SubstitutionForCode
       let code = a.jscode.data
+      // Индекс защищён движком и внутри литерала. Обычные обращения array[index] не трогаем.
+      if (/(['"`])[^'"\x60\r\n]*[A-Za-z_$\])][ \t]*\[GenStr\d+\]\1/.test(code)) {
+        warn('«' + e.name + '» / «' + a.name + '»: префикс скрывает GenStr как индекс. Соберите префикс и шаблон отдельными строками через +.')
+      }
       for (const key of Object.keys(o.templates || {})) {
         code = code.split(key).join(o.templates[key])
       }
