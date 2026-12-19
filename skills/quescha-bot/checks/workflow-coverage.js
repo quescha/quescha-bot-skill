@@ -74,6 +74,99 @@ function unquoted ({ brief, contracts }) {
   return chars.join('').split(/\n+/).map(s => s.trim()).filter(s => /[\p{L}\p{N}]/u.test(s))
 }
 
+// Functional routes belong to the locked matrix. No bot code runs during design.
+function routePlan (routes, items) {
+  const nodes = new Map()
+  const scenarios = new Map()
+  const edges = new Map()
+  const used = new Set()
+  const totals = { blocks: 0, screens: 0, events: 0, scenarios: 0, actions: 0, branches: 0, buttons: 0, links: 0, pairs: 0 }
+  const ensure = (ok, msg) => { if (!ok) throw Error('routes: ' + msg) }
+  const many = (value, field) => {
+    ensure(value === undefined || Array.isArray(value), field + ' должен быть массивом')
+    return list(value)
+  }
+  const put = (index, item) => {
+    ensure(nonempty(item?.id) && item.id === item.id.trim() && !index.has(item.id), 'пропущен или повторён id ' + item?.id)
+    index.set(item.id, item)
+  }
+  ensure(list(routes?.blocks).length, 'нужна ведомость блоков и маршрутов до кода')
+  for (const b of routes.blocks) {
+    put(nodes, b)
+    ensure(nonempty(b.title) && nonempty(b.role), b.id + ' без роли или назначения')
+    ensure([undefined, 'block', 'app', 'event'].includes(b.kind), b.id + ' неизвестный тип узла')
+    totals[b.kind === 'app' ? 'screens' : b.kind === 'event' ? 'events' : 'blocks']++
+    edges.set(b.id, new Set())
+  }
+  const connect = (from, rows, field) => {
+    for (const row of many(rows, field)) {
+      ensure(Array.isArray(row) && row.length === 2 && nonempty(row[0]) && nodes.has(row[1]), from + ' неверная ссылка ' + field + ' ' + JSON.stringify(row))
+      edges.get(from).add(row[1])
+    }
+  }
+  for (const s of many(routes.scenarios, 'scenarios')) {
+    put(scenarios, s)
+    ensure(list(s.steps).length && s.steps.every(nonempty), s.id + ' заполни действия steps')
+    totals.scenarios++
+    totals.actions += s.steps.length
+    for (const key of ['branches', 'templates']) {
+      const rows = many(s[key], key)
+      ensure(rows.every(nonempty), s.id + ' пустой элемент ' + key)
+      totals[key === 'branches' ? 'branches' : 'buttons'] += rows.length
+    }
+    totals.links += many(s.jumps, 'jumps').length
+  }
+  for (const b of nodes.values()) {
+    for (const field of ['buttons', 'conditions', 'auto']) {
+      connect(b.id, b[field], field)
+      totals.links += list(b[field]).length
+    }
+    totals.buttons += list(b.buttons).length
+    ensure(b.after === undefined || (b.after && typeof b.after === 'object' && !Array.isArray(b.after)), b.id + ' after должен быть объектом')
+    const calls = Object.values(b.after || {})
+    if (b.before != null) calls.push(b.before)
+    for (const id of calls) {
+      ensure(scenarios.has(id), b.id + ' неизвестный сценарий ' + id)
+      used.add(id)
+      connect(b.id, scenarios.get(id).jumps, 'jumps')
+    }
+    totals.pairs += edges.get(b.id).size
+  }
+  for (const id of scenarios.keys()) ensure(used.has(id), 'сценарий без вызова ' + id)
+  const entries = new Set(many(routes.entries, 'entries'))
+  ensure(entries.size > 0, 'укажи точки входа entries')
+  const seen = new Set(entries)
+  for (const id of seen) {
+    ensure(nodes.has(id), 'неизвестный вход ' + id)
+    for (const to of edges.get(id)) seen.add(to)
+  }
+  for (const id of nodes.keys()) ensure(seen.has(id), 'недостижим ' + id)
+  const outcomes = new Set(items.map(item => item.id))
+  const paths = routes.paths
+  ensure(paths && typeof paths === 'object' && !Array.isArray(paths), 'нужны пути к исходам paths')
+  for (const id of Object.keys(paths)) ensure(outcomes.has(id), 'неизвестный исход ' + id)
+  for (const id of outcomes) {
+    const path = Object.hasOwn(paths, id) ? list(paths[id]) : []
+    ensure(path.length > 0 && entries.has(path[0]), id + ' нужен путь от входа до результата')
+    for (let i = 1; i < path.length; i++) {
+      ensure(edges.get(path[i - 1]).has(path[i]), id + ' нет перехода ' + path[i - 1] + ' → ' + path[i])
+    }
+  }
+  return totals
+}
+
+// This is a signal for inspecting differences, never a quota or evidence of a working route.
+function routeComparison (planned, bot) {
+  const count = rows => (typeof rows === 'string' ? JSON.parse(rows) : rows).length
+  const actual = {
+    blocks: list(bot.messages).reduce((n, m) => n + count(m.message), 0),
+    scenarios: list(bot.external).length,
+    actions: list(bot.external).reduce((n, s) => n + count(s.actions), 0)
+  }
+  const changed = Object.keys(actual).filter(k => actual[k] !== planned[k])
+  return { actual, changed }
+}
+
 function workflow (root, context, stage) {
   const file = path.join(root, 'coverage.json')
   const lock = path.join(root, 'coverage.sha256')
@@ -83,13 +176,24 @@ function workflow (root, context, stage) {
   const matrix = JSON.parse(fs.readFileSync(file, 'utf8'))
   const errors = review(matrix, context)
   if (errors.length) throw Error(errors.join('\n'))
+  // Existing locked workspaces keep their original digest and checks.
+  const routes = !locked || matrix.routes !== undefined
+    ? routePlan(matrix.routes, context.requirements || context.outcomes)
+    : null
+  if (routes && context.outcomes && stage !== 'design') {
+    const r = context.design.routeReview
+    if (!detail(r?.probe) || !detail(r?.decision) || !context.outcomes.some(o => o.id === r?.outcome)) {
+      throw Error('routeReview: до lock запишите независимый пример главного агента, исход и решение')
+    }
+  }
   const digest = hash(canonical({ matrix, design: context.design, fixture: context.fixture }))
   if (locked) {
     if (fs.readFileSync(lock, 'utf8').trim() !== digest) throw Error('Изменён согласованный план или вход. Повторите разбор в новой версии.')
   } else if (stage === 'lock') {
     fs.writeFileSync(lock, digest + '\n', { flag: 'wx' })
   } else if (stage !== 'design') throw Error('До сборки зафиксируйте план (coverage.sha256)')
-  return { digest, contracts: matrix.contracts.length, pairs: matrix.pairs.length, unquoted: unquoted(matrix) }
+  return { digest, contracts: matrix.contracts.length, pairs: matrix.pairs.length, unquoted: unquoted(matrix),
+    ...(routes ? { routes } : {}) }
 }
 
-module.exports = { review, workflow, hash }
+module.exports = { review, workflow, hash, routePlan, routeComparison }

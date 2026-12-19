@@ -166,7 +166,7 @@ Remove-Item -Recurse -Force "$HOME\.dsh\skills\quescha-bot"    # DeepSeek Harnes
 node "$QB" init my-bot --name "Мой бот" --slug my-bot
 ```
 
-Для нового бота или расширения сначала [спланируйте результат](skills/quescha-bot/references/planning.md). Заполните `requirements`, поставьте `coverageRequired: true` в `bot.config.json` и подготовьте `coverage.json` по [описанию проверки](skills/quescha-bot/references/checks.md#plan). До кода проверьте план, вручную сопоставьте его с заданием и зафиксируйте согласованную версию.
+Для нового бота или расширения сначала [спланируйте результат](skills/quescha-bot/references/planning.md). Заполните `requirements`, поставьте `coverageRequired: true` в `bot.config.json` и заполните `coverage.json`, включая [маршруты `routes`](skills/quescha-bot/references/checks.md#routes). До кода проверьте план, вручную сопоставьте его с заданием и зафиксируйте согласованную версию. Сравните `plan.routes` и `plan.comparison` в выводе `build --json` и проверьте изменённые пути.
 
 ```bash
 node "$QB" plan my-bot --json

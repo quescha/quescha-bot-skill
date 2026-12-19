@@ -3,7 +3,7 @@
 const fs = require('fs')
 const path = require('path')
 const { readZip, writeBotArchive } = require('./zip')
-const { workflow, hash } = require('../checks/workflow-coverage')
+const { workflow, hash, routeComparison } = require('../checks/workflow-coverage')
 const {
   loadBot, initWorkspace, importWorkspace, runTests,
   runMutations, checkBot, summarize
@@ -110,6 +110,7 @@ async function main (args) {
         const config = require('./workspace').readConfig(root)
         const plan = workflow(root, { required: config.coverageRequired, requirements: config.requirements || [], design: config.requirements }, 'build')
         if (plan && command === 'pack') throw Error('Для проекта с планом используйте build с тестами и мутациями')
+        if (plan?.routes) plan.comparison = routeComparison(plan.routes, bot)
         let coverage
         if (command === 'build') {
           const tests = await runTests(root, bot)

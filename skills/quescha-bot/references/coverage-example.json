@@ -39,5 +39,28 @@
       "difference": "Вместо новой строки клиент получает отказ",
       "invariant": "Прежние записи этого клиента сохранены"
     }
-  ]
+  ],
+  "routes": {
+    "entries": ["start"],
+    "blocks": [
+      {"id":"start","title":"Главное меню","role":"Клиент","buttons":[["Записаться","service"],["Мои записи","mine"]]},
+      {"id":"service","title":"Выбор услуги","role":"Клиент","buttons":[["Стрижка","name"],["Окрашивание","name"],["Маникюр","name"],["В меню","start"]],"conditions":[["Выбор услуги","name"]]},
+      {"id":"name","title":"Имя","role":"Клиент","buttons":[["Отмена","start"]],"conditions":[["Имя введено","phone"]]},
+      {"id":"phone","title":"Телефон","role":"Клиент","conditions":[["Телефон принят","date"]]},
+      {"id":"date","title":"Дата","role":"Клиент","buttons":[["Отмена","start"]],"conditions":[["Дата введена","save"]]},
+      {"id":"save","title":"Результат записи","role":"Клиент","before":"create"},
+      {"id":"mine","title":"Мои записи","role":"Клиент","before":"read"}
+    ],
+    "scenarios": [
+      {"id":"create","steps":["Получить активную услугу и цену","Сформировать номер","Добавить запись","Сообщить об отказе"],"branches":["Нет активной услуги"],"templates":["В меню","Выбрать услугу"],"jumps":[["Запись сохранена","start"],["Услуга недоступна","service"]]},
+      {"id":"read","steps":["Показать записи подписчика в этом канале и боте","Предложить первую запись"],"branches":["Записей нет"],"templates":["В меню","Записаться"],"jumps":[["Список показан","start"],["Список пуст","service"]]}
+    ],
+    "paths": {
+      "phone":["start","service","name","phone","date","save"],
+      "price":["start","service","name","phone","date","save"],
+      "availability":["start","service","name","phone","date","save","service"],
+      "privacy":["start","mine"],
+      "list":["start","mine"]
+    }
+  }
 }

@@ -131,10 +131,20 @@ test('workflow plan binds the brief to requirement tests and preserves the last 
   write('bot.config.json', config)
   assert.match(cli('build').message, /coverage.json/)
   const plan = require('../skills/quescha-bot/references/coverage-example.json')
+  const noRoutes = { ...plan }
+  delete noRoutes.routes
+  write('coverage.json', noRoutes)
+  assert.match(cli('plan', '--lock').message, /routes/)
+  assert.equal(fs.existsSync(file('coverage.sha256')), false)
+  const noReturn = structuredClone(plan)
+  noReturn.routes.scenarios[0].jumps.pop()
+  write('coverage.json', noReturn)
+  assert.match(cli('plan').message, /availability.*нет перехода/)
   write('coverage.json', plan)
   const preview = cli('plan')
   assert.equal(preview.ok, true)
   assert.equal(preview.contracts, 5)
+  assert.deepEqual([preview.routes.blocks, preview.routes.scenarios, preview.routes.actions], [7, 2, 6])
   assert.ok(preview.unquoted.some(fragment => fragment.includes('телефоном')))
   assert.match(cli('build').message, /coverage.sha256/)
   const lock = cli('plan', '--lock')
@@ -142,6 +152,7 @@ test('workflow plan binds the brief to requirement tests and preserves the last 
   assert.match(cli('pack').message, /build/)
   const built = cli('build')
   assert.equal(built.plan.digest, lock.digest)
+  assert.deepEqual(built.plan.comparison.changed, [])
   const zip = built.archive.output
   assert.equal(cli('inspect', zip).sha256, built.archive.sha256)
   assert.deepEqual(readZip(zip).map(x => x.name).filter(n => n.startsWith('coverage')), [])
