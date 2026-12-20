@@ -21,7 +21,12 @@ function runBudget ({ steps, stepMs, timeoutMs, outerMs }) {
   if (outerMs !== undefined && positive('outerMs', outerMs) < recommendedOuterMs) {
     problems.push('Для внешней команды выделите минимум ' + recommendedOuterMs + ' мс с запасом')
   }
-  return { ok: !problems.length, steps, stepMs, minimumMs, recommendedMs, recommendedOuterMs, problems }
+  // Интервал опроса и повод проверить возможный простой. Оба значения
+  // используются наблюдателем, не запускают таймер и не прерывают команду.
+  const pollMs = Math.min(runMs, 60000)
+  const checkProgressAfterMs = Math.min(runMs, Math.max(120000, 3 * stepMs))
+  return { ok: !problems.length, steps, stepMs, minimumMs, recommendedMs, recommendedOuterMs,
+    pollMs, checkProgressAfterMs, problems }
 }
 
 function budgetFromArgs (args) {
@@ -42,6 +47,8 @@ function budgetFromArgs (args) {
   const message = [
     'На события ' + report.minimumMs + ' мс, на весь сценарий ' + report.recommendedMs +
       ' мс, на внешнюю команду ' + report.recommendedOuterMs + ' мс.',
+    'Опрашивайте процесс каждые ' + report.pollMs + ' мс. Через ' + report.checkProgressAfterMs +
+      ' мс без продвижения проверьте причину паузы. Об отказе среды сообщите сразу.',
     ...report.problems
   ].join('\n')
   return { ...report, message }

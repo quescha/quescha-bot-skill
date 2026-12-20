@@ -41,6 +41,20 @@ test('one agent can create or edit a bot and estimate a timed series in the inst
   assert.match(checks, /штатный путь ввода/)
 })
 
+test('the installed skill explains how to recover and report a blocker without delegation', () => {
+  const skill = read('skills/quescha-bot/SKILL.md')
+  const guide = read('skills/quescha-bot/references/generation-guide.md')
+  const checks = read('skills/quescha-bot/references/checks.md')
+  assert.match(skill, /references\/checks\.md#recovery/)
+  assert.match(guide, /checks\.md#recovery/)
+  assert.match(checks, /\bpollMs\b.*\bcheckProgressAfterMs\b/)
+  const recovery = checks.split('<a id="recovery"></a>')[1].split('\n## Ранняя')[0]
+  assert.match(recovery, /Не ослабляй приёмку/)
+  assert.match(recovery, /Не обходи отказ/)
+  assert.match(recovery, /сообщи об этом сразу в чате/)
+  assert.doesNotMatch(recovery, /DOTS|субагент|followup_task/i)
+})
+
 test('delegated builds preserve verification and independent acceptance', () => {
   const skill = read('skills/quescha-bot/SKILL.md')
   const guide = read('skills/quescha-bot/references/generation-guide.md')
