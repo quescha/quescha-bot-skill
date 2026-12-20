@@ -31,6 +31,16 @@ test('installed authoring docs never depend on private paths and resolve local l
   assert.ok(read('skills/quescha-bot/references/genbot_instructions_ru_max.txt').includes(publicRule))
 })
 
+test('one agent can create or edit a bot and estimate a timed series in the installed skill', () => {
+  const skill = read('skills/quescha-bot/SKILL.md')
+  const checks = read('skills/quescha-bot/references/checks.md')
+  assert.match(skill, /создание или изменение бота самостоятельно/)
+  assert.match(skill, /references\/checks\.md#run-budget/)
+  assert.match(checks, /<a id="run-budget"><\/a>/)
+  assert.match(checks, /node bin\/quescha-bot\.js budget --steps/)
+  assert.match(checks, /штатный путь ввода/)
+})
+
 test('delegated builds preserve verification and independent acceptance', () => {
   const skill = read('skills/quescha-bot/SKILL.md')
   const guide = read('skills/quescha-bot/references/generation-guide.md')

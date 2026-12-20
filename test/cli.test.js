@@ -16,6 +16,36 @@ function run (args, cwd) {
   return { ...result, body }
 }
 
+test('budget detects short scenario and outer limits without running a bot', () => {
+  const args = ['budget', '--steps', '236', '--step-ms', '5000']
+  const short = run([...args, '--timeout-ms', '650000', '--outer-ms', '900000'])
+  assert.equal(short.status, 1)
+  assert.equal(short.body.ok, false)
+  assert.equal(short.body.problems.length, 2)
+  assert.equal(short.body.minimumMs, 1180000)
+  assert.equal(short.body.recommendedMs, 1830000)
+  assert.equal(short.body.recommendedOuterMs, 2130000)
+  const sufficient = run([...args, '--timeout-ms', '1830000', '--outer-ms', '2130000'])
+  assert.equal(sufficient.status, 0)
+  assert.equal(sufficient.body.ok, true)
+  const longer = run([...args, '--timeout-ms', '2200000', '--outer-ms', '2400000'])
+  assert.equal(longer.status, 1)
+  assert.equal(longer.body.recommendedOuterMs, 2500000)
+  assert.equal(longer.body.problems.length, 1)
+})
+
+test('budget rejects missing, duplicated, invalid and overflowing values', () => {
+  const args = ['budget', '--step-ms', '5000']
+  for (const extra of [[], ['--steps', '0'], ['--steps', '-1'], ['--steps', '1.5'],
+    ['--steps', '9999999'], ['--steps', '1', '--steps', '2'], ['--steps', '2', '--outer-ms'],
+    ['--steps', '2', '--timout-ms', '20']]) {
+    const result = run([...args, ...extra])
+    assert.equal(result.status, 2)
+    assert.equal(result.body.ok, false)
+    assert.ok(result.body.message)
+  }
+})
+
 test('E2E init → edit → build → inspect → unpack', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'quescha-e2e-'))
   try {

@@ -44,6 +44,7 @@ const HELP = `Quescha Bot Skill — создание ZIP для импорта �
 Использование:
   quescha-bot init <папка> [--name "Название"] [--slug id]
   quescha-bot plan [папка] [--lock] [--json]
+  quescha-bot budget --steps N --step-ms N [--timeout-ms N] [--outer-ms N] [--json]
   quescha-bot check [папка] [--json]
   quescha-bot test [папка] [--json]
   quescha-bot mutate [папка] [--json]
@@ -67,6 +68,10 @@ async function main (args) {
     }
     let output
     switch (command) {
+      case 'budget': {
+        output = { command, ...require('../checks/run-budget').budgetFromArgs(clean.slice(1)) }
+        break
+      }
       case 'verify': {
         output = { command, ...require('./bundle').verify() }
         break
