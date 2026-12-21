@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, '..')
 const file = 'bundle-manifest.json'
 const required = ['SKILL.md', 'bin/quescha-bot.js', 'src/cli.js', 'src/workspace.js', 'src/review.js',
   'checks/dryrun.js', 'checks/workflow-coverage.js', 'checks/run-budget.js', 'checks/run-progress.js',
-  'references/coverage-example.json', 'references/planning.md',
+  'checks/workflow-cases.js', 'references/coverage-example.json', 'references/planning.md',
   'compiler/index.js', 'references/checks.md', 'references/traps.md',
   'references/generation-guide.md', 'references/format.md', 'references/instruction-manifest.json',
   'references/genbot_instructions_ru_max.txt', 'references/genbot_instructions_en_max.txt']
