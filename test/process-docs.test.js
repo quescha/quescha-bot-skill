@@ -41,6 +41,17 @@ test('one agent can create or edit a bot and estimate a timed series in the inst
   assert.match(checks, /штатный путь ввода/)
 })
 
+test('one complete build and a separate archive inspection cover the final version', () => {
+  const skill = read('skills/quescha-bot/SKILL.md')
+  const checks = read('skills/quescha-bot/references/checks.md')
+  const guide = read('skills/quescha-bot/references/generation-guide.md')
+  assert.match(skill, /build my-bot --json[\s\S]*inspect my-bot[\s\S]*--workspace/)
+  assert.doesNotMatch(skill, /(?:test|mutate) my-bot --json/)
+  assert.doesNotMatch(guide, /отдельно check\/test\/mutate/)
+  assert.match(checks, /файлы сценария[\s\S]*UTF-8/)
+  assert.match(checks, /обязателен `inspect`[\s\S]*совпадение SHA-256/)
+})
+
 test('the installed skill explains how to recover and report a blocker without delegation', () => {
   const skill = read('skills/quescha-bot/SKILL.md')
   const guide = read('skills/quescha-bot/references/generation-guide.md')
