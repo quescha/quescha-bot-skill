@@ -50,6 +50,9 @@ test('one complete build and a separate archive inspection cover the final versi
   assert.doesNotMatch(guide, /отдельно check\/test\/mutate/)
   assert.match(checks, /файлы сценария[\s\S]*UTF-8/)
   assert.match(checks, /обязателен `inspect`[\s\S]*совпадение SHA-256/)
+  assert.match(checks, /независимые задания[\s\S]*доступную память и загрузку процессора/)
+  assert.match(checks, /Не запускай две сборки в одной папке/)
+  assert.doesNotMatch(checks, /stend-pool|stend-suite|--max-parallel/)
 })
 
 test('the installed skill explains how to recover and report a blocker without delegation', () => {
