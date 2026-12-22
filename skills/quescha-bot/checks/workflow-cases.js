@@ -120,4 +120,27 @@ function compareWork (before, after, ops) {
   return removed
 }
 
-module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork }
+// Run a local domain function on independent cases before packaging. The
+// expected data must be specified by the author, never derived from run().
+async function checkDecisions (cases, run) {
+  assert.ok(Array.isArray(cases) && cases.length >= 2, 'Нужны обычный и спорный случаи')
+  assert.equal(typeof run, 'function')
+  const ids = new Set()
+  const failures = []
+  for (const item of cases) {
+    assert.ok(typeof item?.id === 'string' && item.id.trim() && !ids.has(item.id), 'Нужен уникальный id случая')
+    ids.add(item.id)
+    assert.ok(item.input !== undefined && item.expected !== undefined, 'Укажите вход и ожидаемый результат ' + item.id)
+    const expected = copy(item.expected)
+    try {
+      const actual = await run(copy(item.input))
+      assert.deepEqual(actual, expected)
+    } catch (cause) {
+      failures.push(new Error(item.id + ' — ' + cause.message, { cause }))
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, failures.map(e => e.message).join('\n'))
+  return ids.size
+}
+
+module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork, checkDecisions }
