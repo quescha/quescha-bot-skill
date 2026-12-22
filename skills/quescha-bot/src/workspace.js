@@ -121,14 +121,32 @@ async function checkBot (root, bot, files) {
 async function runTests (dir, bot) {
   const root = resolveWorkspace(dir)
   const config = readConfig(root)
+  const matrix = path.join(root, 'coverage.json')
+  const planned = fs.existsSync(matrix) ? JSON.parse(fs.readFileSync(matrix, 'utf8')).testContracts : undefined
+  if (planned !== undefined) {
+    require('../checks/workflow-coverage').workflow(root, {
+      required: true, requirements: config.requirements || [], design: config.requirements
+    }, 'build')
+  }
   const checks = await loadChecks(path.join(root, config.tests))
   if (!checks.length) throw new Error(config.tests + ': добавьте хотя бы один смысловой тест')
+  const modes = checks.filter(c => c?.contractMode !== undefined).map(c => c.contractMode)
+  require('assert/strict').deepEqual(modes.sort(), Object.keys(planned || {}).sort(),
+    'Нужен ровно один тест с contractMode на каждый режим testContracts')
   const results = []
   for (const check of checks) {
     if (!check || typeof check.name !== 'string' || !check.name.trim() || typeof check.run !== 'function') throw new Error('Каждый тест: {name, run(bot, assert)}')
     try {
-      await check.run(structuredClone(bot), require('assert/strict'))
-      results.push({ name: check.name, ok: true })
+      const args = [structuredClone(bot), require('assert/strict')]
+      if (check.contractMode === undefined) {
+        await check.run(...args)
+        results.push({ name: check.name, ok: true })
+      } else {
+        const run = require('../checks/workflow-contracts').contractRun(planned[check.contractMode])
+        const { finish, ...steps } = run
+        await check.run(...args, steps)
+        results.push({ name: check.name, ok: true, contractMode: check.contractMode, evidence: finish() })
+      }
     } catch (e) {
       results.push({ name: check.name, ok: false, message: e.message })
     }

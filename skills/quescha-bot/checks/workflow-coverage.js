@@ -174,6 +174,10 @@ function workflow (root, context, stage) {
   if (!locked && stage !== 'lock' && !context.required) return null
   if (!fs.existsSync(file)) throw Error('Нет coverage.json рядом с планом')
   const matrix = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (matrix.testContracts !== undefined) {
+    if (context.outcomes) throw Error('Укажите testContracts только в паспорте')
+    require('./workflow-contracts').validatePlan(matrix.testContracts)
+  }
   const errors = review(matrix, context)
   if (errors.length) throw Error(errors.join('\n'))
   // Existing locked workspaces keep their original digest and checks.
