@@ -143,4 +143,52 @@ async function checkDecisions (cases, run) {
   return ids.size
 }
 
-module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork, checkDecisions }
+// Capture the old action before the update. Observations must describe the
+// same object, including its version. A new button cannot stand in for the old.
+async function staleAction ({ read, before, capture, change, after, replay, visible, expected }) {
+  assert.notDeepEqual(before, after, 'Нужна смена версии или прав')
+  assert.deepEqual(copy(await read()), before)
+  const action = await capture()
+  assert.ok(typeof action === 'string' && action.trim(), 'Нет исходной кнопки')
+  await change()
+  assert.deepEqual(copy(await read()), after)
+  return denied({ read, act: () => replay(action), visible, expected })
+}
+
+// The caller owns an isolated mock. install() attaches the delay only to
+// one matching local request and returns a cleanup function. Never alter
+// the application timer or guess the result from elapsed time alone.
+async function aiTimeout ({ read, install, request, limitMs, delayMs, verify, drain }) {
+  assert.equal(typeof drain, 'function', 'Дождитесь завершения локальной доставки и проверьте позднюю выдачу')
+  assert.ok(Number.isSafeInteger(limitMs) && limitMs > 0 &&
+    Number.isSafeInteger(delayMs) && delayMs > limitMs && delayMs <= 2147483647)
+  const { performance } = require('node:perf_hooks')
+  const before = copy(await read())
+  let started, finished, pending, calls = 0
+  const remove = await install(() => {
+    assert.equal(++calls, 1, 'Повтор задержанного запроса')
+    started = performance.now()
+    pending = new Promise(resolve => setTimeout(resolve, delayMs)).then(() => { finished = performance.now() })
+    return pending
+  })
+  assert.equal(typeof remove, 'function', 'Нужна функция снятия локальной задержки')
+  try {
+    const sent = performance.now()
+    const reply = await request()
+    const responded = performance.now()
+    assert.equal(calls, 1, 'Локальный провайдер не получил запрос')
+    assert.ok(responded - sent >= limitMs && finished === undefined, 'Нет штатного таймаута до ответа провайдера')
+    assert.equal(await verify(reply), true, 'Не подтверждена причина отказа ИИ')
+    assert.deepEqual(copy(await read()), before, 'Таймаут изменил данные')
+    await pending
+    assert.equal(await drain(), true, 'Не проверена запоздалая выдача')
+    assert.equal(calls, 1)
+    assert.deepEqual(copy(await read()), before, 'Запоздалый ответ изменил данные')
+    return { elapsedMs: responded - sent, heldMs: finished - started }
+  } finally {
+    try { await remove() } finally { await pending }
+  }
+}
+
+module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork,
+  checkDecisions, staleAction, aiTimeout }
