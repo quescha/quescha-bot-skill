@@ -4,6 +4,52 @@ const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
+// Pass this function to date-dependent logic. Real timers keep running.
+function movingClock (epoch) {
+  assert.ok(Number.isSafeInteger(epoch) && Number.isFinite(new Date(epoch).getTime()), 'Нужен момент UTC в мс')
+  const start = process.hrtime.bigint()
+  return () => epoch + Number((process.hrtime.bigint() - start) / 1000000n)
+}
+
+// Independent expectations for the final serialized, static block menus.
+// A valid link to the wrong existing block passes structural validation.
+function checkMenus (bot, menus) {
+  assert.ok(Array.isArray(menus) && menus.length, 'Задайте ожидаемые меню')
+  const failures = [], seen = new Set(), groups = new Map()
+  for (const menu of menus) {
+    const { group, id, text, buttons } = menu
+    const key = group + '/' + id
+    try {
+      assert.ok(Number.isSafeInteger(group) && group >= 0 && typeof id === 'string' && id.trim())
+      assert.ok(!seen.has(key), 'Повтор меню')
+      seen.add(key)
+      assert.ok(typeof text === 'string' && text.trim() && Array.isArray(buttons) && buttons.length)
+      for (const b of buttons) {
+        assert.ok(Array.isArray(b) && b.length === 2 && b.every(s => typeof s === 'string' && s.trim()),
+          'Нужны пары [подпись, ID назначения]')
+      }
+      if (!groups.has(group)) {
+        const raw = bot.messages[group]?.message
+        groups.set(group, typeof raw === 'string' ? JSON.parse(raw) : raw)
+      }
+      const blocks = groups.get(group)
+      assert.ok(Array.isArray(blocks), 'Не найден шаг')
+      const found = blocks.filter(b => b.id === id)
+      assert.equal(found.length, 1, 'Нужен один блок')
+      const block = found[0]
+      const actual = block.btn.map(b => {
+        assert.equal(b.action, 'nextmessage', 'Проверка предназначена для обычных переходов')
+        return [b.name, typeof b.nextMessage === 'string' ? b.nextMessage : b.nextMessage?.value]
+      })
+      assert.deepEqual({ text: block.name, buttons: actual }, { text, buttons })
+    } catch (cause) {
+      failures.push(new Error(key + ' — ' + cause.message, { cause }))
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'EXPORT_MENUS\n' + failures.map(e => e.message).join('\n'))
+  return seen.size
+}
+
 function copy (value) {
   assert.notEqual(value, undefined, 'Нужно наблюдаемое состояние')
   return structuredClone(value)
@@ -46,6 +92,48 @@ async function quota ({ read, blocked, reopen, verifyReopened, example, verifyEx
 
 // Each observation must cover all deliveries of that tick, including unexpected
 // users. Prepare, close and revoke through the harness before invoking this.
+// Count completed, verified calls. A failed or overlapping attempt invalidates
+// the run even if a caller catches the exception and tries to continue.
+function timerStages (stages) {
+  assert.ok(Array.isArray(stages) && stages.length > 0 && new Set(stages).size === stages.length &&
+    stages.every(s => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(s)),
+  'clock.tick: задайте уникальные названия проверок по порядку')
+  return [...stages]
+}
+
+function timerProtocol (stages, invoke, record = () => {}) {
+  assert.equal(typeof invoke, 'function')
+  const planned = timerStages(stages), verified = []
+  let pending = false, failed = false, closed = false
+  function valid (ok, message) {
+    if (!ok) { failed = true; throw Error('clock.tick: ' + message) }
+  }
+  async function tick (stage, verify) {
+    valid(!closed && !pending && !failed, 'серия закрыта, прервана или вызов не завершён')
+    valid(verified.length < planned.length && stage === planned[verified.length], 'лишний вызов или нарушен порядок')
+    valid(typeof verify === 'function', 'нужна проверка результата')
+    pending = true
+    try {
+      const result = await invoke(stage)
+      valid(await verify(result) === true, 'не подтверждён результат ' + stage)
+      valid(!failed && !closed, 'нарушена последовательность')
+      await record({ index: verified.length + 1, stage })
+      verified.push(stage)
+      return result
+    } catch (error) {
+      failed = true
+      throw error
+    } finally { pending = false }
+  }
+  function finish () {
+    valid(!closed && !failed && !pending && verified.length === planned.length,
+      'нет полного подтверждения (' + verified.length + '/' + planned.length + ')')
+    closed = true
+    return { key: 'clock.tick', planned: planned.length, completed: verified.length, stages: [...verified] }
+  }
+  return { tick, finish }
+}
+
 async function timer ({ read, tick, deliveries, expected }) {
   assert.ok(Array.isArray(expected) && expected.length && expected.every(x =>
     x && x.to != null && typeof x.text === 'string' && x.text.trim()), 'Задайте адресатов и полные тексты')
@@ -120,6 +208,36 @@ function compareWork (before, after, ops) {
   return removed
 }
 
+// Replay the same document against a changed key, one independent field at
+// a time. Only the existing state and request are passed to the domain code.
+async function checkReplay ({ state, request, changes, accepted, refused }, apply) {
+  const object = v => v && typeof v === 'object' && !Array.isArray(v)
+  assert.ok(object(state) && object(request) && object(changes) && Object.keys(changes).length,
+    'Задайте состояние, запрос и изменения контекста')
+  assert.ok(object(accepted) && Object.hasOwn(accepted, 'result') && Object.hasOwn(accepted, 'state'))
+  assert.notDeepEqual(accepted.result, refused, 'Успех и отказ должны различаться')
+  const cases = [{ id: 'original', input: { state, request }, expected: accepted }]
+  for (const [field, value] of Object.entries(changes)) {
+    assert.ok(Object.hasOwn(request, field) && value !== undefined, 'Нет поля запроса ' + field)
+    assert.notDeepEqual(request[field], value, 'Поле не изменено ' + field)
+    cases.push({ id: 'replay-' + field, input: { state, request: { ...request, [field]: value } },
+      expected: { result: copy(refused), state } })
+  }
+  return checkDecisions(cases, async input => {
+    const result = await apply(input.state, input.request)
+    return { result, state: input.state }
+  })
+}
+
+function manualSummary (before, after, operations, automatedStep) {
+  compareWork(before, after, operations)
+  const count = (trace, list) => list.reduce((total, op) => total + trace.events[op.id].keys.length, 0)
+  const target = operations.filter(op => op.step === automatedStep)
+  const removed = count(before, target) - count(after, target)
+  assert.ok(removed > 0, 'Нет сокращения на выбранном этапе ' + automatedStep)
+  return { before: count(before, operations), after: count(after, operations), removedOnStep: removed }
+}
+
 // Run a local domain function on independent cases before packaging. The
 // expected data must be specified by the author, never derived from run().
 async function checkDecisions (cases, run) {
@@ -191,4 +309,4 @@ async function aiTimeout ({ read, install, request, limitMs, delayMs, verify, dr
 }
 
 module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork,
-  checkDecisions, staleAction, aiTimeout }
+  checkDecisions, checkReplay, manualSummary, staleAction, aiTimeout, checkMenus, movingClock, timerStages, timerProtocol }
