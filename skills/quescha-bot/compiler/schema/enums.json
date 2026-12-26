@@ -33,6 +33,10 @@
       "value": "sendmedia"
     },
     {
+      "label": "Извлечь данные из документа",
+      "value": "extractdoc"
+    },
+    {
       "label": "Google Таблицы",
       "value": "gsheets"
     },

@@ -108,7 +108,12 @@ async function loadDryRunOptions (root, bot, config) {
 
 async function checkBot (root, bot, files) {
   const config = root ? readConfig(root) : {}
-  const options = root ? await loadDryRunOptions(root, bot, config) : {}
+  const options = root ? { ...await loadDryRunOptions(root, bot, config) } : {}
+  const matrix = root && path.join(root, 'coverage.json')
+  if (matrix && fs.existsSync(matrix)) {
+    const { human } = JSON.parse(fs.readFileSync(matrix, 'utf8'))
+    if (human) options.human = human
+  }
   if (!files) {
     const upload = path.join(root, 'upload')
     const paths = fs.existsSync(upload) ? require('./zip').filesBelow(upload) : []
@@ -118,18 +123,37 @@ async function checkBot (root, bot, files) {
   return review(validation, bot, config, files, root)
 }
 
-async function runTests (dir, bot) {
+async function runTests (dir, bot, { mutation = false } = {}) {
   const root = resolveWorkspace(dir)
   const config = readConfig(root)
   const matrix = path.join(root, 'coverage.json')
-  const planned = fs.existsSync(matrix) ? JSON.parse(fs.readFileSync(matrix, 'utf8')).testContracts : undefined
-  if (planned !== undefined) {
+  const { testContracts: planned, rehearsal, human } = fs.existsSync(matrix) ? JSON.parse(fs.readFileSync(matrix, 'utf8')) : {}
+  if (planned !== undefined || rehearsal !== undefined || human !== undefined) {
     require('../checks/workflow-coverage').workflow(root, {
       required: true, requirements: config.requirements || [], design: config.requirements
     }, 'build')
   }
-  const checks = await loadChecks(path.join(root, config.tests))
+  const checks = [...await loadChecks(path.join(root, config.tests))]
   if (!checks.length) throw new Error(config.tests + ': добавьте хотя бы один смысловой тест')
+  const routes = new Map()
+  const humanRoutes = []
+  // Mutants must still be caught by the real named assertions. The baseline is rehearsed first.
+  if (rehearsal && !mutation) {
+    const { rehearse } = require('../checks/workflow-route')
+    for (const [mode, name] of Object.entries(rehearsal)) {
+      const matches = checks.filter(c => c?.name === name)
+      if (matches.length !== 1 || typeof matches[0].rehearsal !== 'function') {
+        throw Error(mode + ': нужен один тест ' + name + ' с функцией rehearsal(bot)')
+      }
+      try {
+        const flow = await rehearse({ ...await matches[0].rehearsal(structuredClone(bot)), human })
+        if (human) humanRoutes.push(require('../checks/workflow-human').route(human, flow))
+        routes.set(name, { mode, steps: flow.route.length, counts: flow.counts, digest: flow.routeDigest })
+      } catch (error) { throw Error('rehearsal ' + name + ': ' + error.message) }
+    }
+    if (human) require('../checks/workflow-human').coverage(human, humanRoutes)
+    checks.sort((a, b) => Number(b.name === rehearsal.smoke) - Number(a.name === rehearsal.smoke))
+  }
   const modes = checks.filter(c => c?.contractMode !== undefined).map(c => c.contractMode)
   require('assert/strict').deepEqual(modes.sort(), Object.keys(planned || {}).sort(),
     'Нужен ровно один тест с contractMode на каждый режим testContracts')
@@ -151,7 +175,8 @@ async function runTests (dir, bot) {
       results.push({ name: check.name, ok: false, message: e.message })
     }
   }
-  return { ok: results.every(x => x.ok), total: results.length, failed: results.filter(x => !x.ok).length, results }
+  return { ok: results.every(x => x.ok), total: results.length, failed: results.filter(x => !x.ok).length, results,
+    ...(routes.size && { rehearsal: [...routes.values()] }) }
 }
 
 async function runMutations (dir, original) {
@@ -178,7 +203,7 @@ async function runMutations (dir, original) {
         const codes = validation.issues.filter(x => x.severity === 'error').map(x => x.code)
         caughtBy.push(...new Set(codes))
       }
-      const tests = await runTests(root, bot)
+      const tests = await runTests(root, bot, { mutation: true })
       for (const test of tests.results.filter(x => !x.ok)) caughtBy.push(`test:${test.name}`)
       if (mutation.expect && !caughtBy.includes(mutation.expect)) {
         results.push({ name: mutation.name, ok: false, message: 'Ожидалась ' + mutation.expect + ', получены ' + caughtBy.join(', ') })

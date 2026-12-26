@@ -27,7 +27,7 @@ test('complete max instructions match their publication manifest', () => {
 })
 
 test('all documented builders exist', () => {
-  const expected = ['ai', 'checkAnswer', 'checkVar', 'checktags', 'crm', 'doc', 'gcalendar', 'gdrive', 'gsheets', 'http', 'js', 'link', 'listAdd', 'listCopy', 'listDelete', 'listEdit', 'listFind', 'listRead', 'listString', 'listSync', 'listToGlobal', 'maxchannel', 'media', 'ops', 'payment', 'referal', 'set', 'setGlobal', 'setVar', 'setVars', 'splitVar', 'tgchannel', 'waitData', 'webapp', 'yadisk']
+  const expected = ['ai', 'checkAnswer', 'checkVar', 'checktags', 'crm', 'doc', 'extractdoc', 'gcalendar', 'gdrive', 'gsheets', 'http', 'js', 'link', 'listAdd', 'listCopy', 'listDelete', 'listEdit', 'listFind', 'listRead', 'listString', 'listSync', 'listToGlobal', 'maxchannel', 'media', 'ops', 'payment', 'referal', 'set', 'setGlobal', 'setVar', 'setVars', 'splitVar', 'tgchannel', 'waitData', 'webapp', 'yadisk']
   assert.deepEqual(Object.keys(builders).sort(), expected.sort())
 })
 
@@ -108,4 +108,46 @@ test('actionseveryone and array-form messages retain their storage shape', () =>
   assert.equal(bot.messages[1].actionseveryone.value, 50001)
   assert.ok(Array.isArray(bot.messages[1].message))
   assert.equal(bot.messages[1].message[0].externalbefore.value, 50001)
+})
+
+test('документ из инструкции, три режима и порядок шагов', async () => {
+  const schema = require('../skills/quescha-bot/checks/extractschema')
+  const source = fs.readFileSync(path.join(__dirname, '../skills/quescha-bot/references/format.md'), 'utf8')
+  const code = source.split('<a id="extractdoc"></a>')[1].split('```js')[1].split('```')[0]
+  for (const mode of [false, true, 'account']) {
+    const result = await compileScenarios(code.replace('ocr: true', 'ocr: ' + JSON.stringify(mode)), names)
+    assert.deepEqual(result.problems, [])
+    const actions = result.list[0].actions
+    assert.equal(actions[1].action.value, 'extractdoc')
+    assert.equal(actions[1].extractdoc.ocr, mode)
+    assert.equal(actions[1].extractdoc.fields[0].key, 'total')
+    schema.checkStep(actions, 1)
+    assert.throws(() => schema.checkStep(actions.slice(1), 0), /приём/)
+    const missing = structuredClone(actions)
+    missing[0].conditions[0].nextaction = null
+    assert.throws(() => schema.checkStep(missing, 1), /переход/)
+    const unrelated = structuredClone(actions)
+    unrelated[0].action.value = 'data'
+    assert.throws(() => schema.checkStep(unrelated, 1), /приём/)
+    actions[0].acceptmedia.type.value = 'image'
+    if (!mode) assert.throws(() => schema.checkStep(actions, 1), /распознавание/)
+    else schema.checkStep(actions, 1)
+    assert.throws(() => builders.extractdoc({ ...actions[1].extractdoc, token: 'never' }))
+    assert.throws(() => builders.extractdoc({ ...actions[1].extractdoc, ocr: 'invalid' }))
+  }
+})
+
+test('полный текст и поиск по смыслу компилируются независимо от способа чтения сканов', async () => {
+  for (const config of [{ mode: 'text', ocr: false }, { mode: 'ai', fields: [{ type: 'value', key: 'due', label: 'Остаток' }], instruction: 'Учти аванс', ocr: true }]) {
+    const source = "await scenario('Данные', async qb => {await qb.step('f',{config:qb.cfg.media('file',[]),next:'d'});await qb.step('d',{config:qb.cfg.extractdoc(" + JSON.stringify(config) + ")})})"
+    const result = await compileScenarios(source, names)
+    assert.deepEqual(result.problems, [])
+    const actions = result.list[0].actions
+    require('../skills/quescha-bot/checks/extractschema').checkStep(actions, 1)
+    assert.equal(actions[1].extractdoc.mode, config.mode)
+    assert.equal(actions[1].extractdoc.instruction, config.instruction)
+    assert.equal(actions[1].extractdoc.ocr, config.ocr)
+  }
+  assert.throws(() => builders.extractdoc({ mode: 'text', fields: [{ type: 'value', key: 'due', label: 'Остаток' }] }))
+  assert.throws(() => builders.extractdoc({ mode: 'ai', fields: [] }))
 })

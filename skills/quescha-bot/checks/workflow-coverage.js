@@ -174,6 +174,21 @@ function workflow (root, context, stage) {
   if (!locked && stage !== 'lock' && !context.required) return null
   if (!fs.existsSync(file)) throw Error('Нет coverage.json рядом с планом')
   const matrix = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (matrix.human !== undefined) {
+    if (context.outcomes) throw Error('Укажите human только в паспорте')
+    if (!matrix.rehearsal) throw Error('human: нужны маршруты rehearsal')
+    require('./workflow-human').design(matrix.human)
+  }
+  if (matrix.rehearsal !== undefined) {
+    const modes = matrix.rehearsal
+    if (context.outcomes) throw Error('Укажите rehearsal только в паспорте')
+    if (!nonempty(modes?.smoke) || !nonempty(modes?.full) || !Object.values(modes).every(nonempty) ||
+      new Set(Object.values(modes)).size !== Object.keys(modes).length) {
+      throw Error('rehearsal: нужны разные имена тестов smoke, full и дополнительных маршрутов')
+    }
+    if (!context.requirements?.some(r => r.test === modes.full)) throw Error('rehearsal.full: укажите тест из requirements')
+    if (!locked && !matrix.human) throw Error('human: для новых маршрутов укажите роли и источники ввода до фиксации')
+  }
   if (matrix.testContracts !== undefined) {
     if (context.outcomes) throw Error('Укажите testContracts только в паспорте')
     require('./workflow-contracts').validatePlan(matrix.testContracts)

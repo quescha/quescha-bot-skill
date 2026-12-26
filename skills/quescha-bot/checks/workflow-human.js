@@ -1,0 +1,191 @@
+'use strict'
+
+// Only synthetic examples belong in the design. Never print captured input.
+const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
+const filled = v => typeof v === 'string' && !!v.trim()
+const plain = s => String(s ?? '').trim()
+const setup = /(?:в конструкторе|откройте конструктор|глобальн\w*[а-яё]* переменн|constructor settings|global variables?)/iu
+const technical = /(?:[{\[]\s*["{]\s*[\wа-яё.-]+["']\s*:|(?:^|[\s,;|])(?:source|scope|payload|channel|actorId|projectId|clientId|requestedBy|requestId|userId|recordId|schemaVersion|versionId|at)\s*=[^=\n]|(?:telegram|max):\d{4,}|\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z\b)/iu
+const assignments = /(?:^|\n)\s*[a-z][a-z_0-9]*\s*=/gi
+const instruction = /(?:введ|укаж|напиш|встав|пришл|отправ|заполн|пример|строк|формат|send |enter |type |example|paste )/iu
+const example = /(?:пример(?: значения)?|образец|например|example|e\.g\.)[\s:.,—-]*[^\s:.,—-]/iu
+function machine (value) {
+  const s = plain(value)
+  return technical.test(s) || s.split('\n').some(line => (line.match(/;/g) || []).length >= 3 || (line.match(/\|/g) || []).length >= 2 || (line.match(/\t/g) || []).length >= 2) || (s.match(assignments) || []).length >= 2
+}
+
+function design (spec, roles, settings = []) {
+  assert.ok(spec && Array.isArray(spec.roles) && spec.roles.length, 'human.roles: нужен путь человека для каждой роли')
+  const names = new Set(), menu = new Set()
+  for (const role of spec.roles) {
+    assert.ok(filled(role.name) && !names.has(role.name) && filled(role.entry) && filled(role.next),
+      'human.roles: нужны уникальное имя, способ входа и следующий шаг')
+    names.add(role.name)
+    if (role.receiveOnly === true) {
+      assert.ok(!role.button, 'У получателя без действий не должно быть кнопки входа в задачу')
+    } else {
+      assert.ok(filled(role.button) && !machine(role.button), role.name + ': укажите кнопку начала задачи')
+      menu.add(role.button)
+    }
+  }
+  if (roles) assert.deepEqual([...names].sort(), roles.map(r => r.name).sort(), 'human.roles: сверьте все роли с паспортом')
+  assert.ok(spec.roles.filter(r => r.owner === true).length <= 1, 'Укажите одну роль владельца')
+  assert.ok(spec.inputs && typeof spec.inputs === 'object' && !Array.isArray(spec.inputs), 'human.inputs: перечислите только ручной ввод')
+  for (const [key, x] of Object.entries(spec.inputs)) {
+    assert.ok(/^[A-Za-z][\w.-]*$/.test(key) && spec.roles.some(r => r.name === x.role && !r.receiveOnly) &&
+      filled(x.source) && filled(x.ask) && filled(x.example), key + ': нужны роль, реальный источник, вопрос и безопасный пример')
+    assert.ok(!machine(x.ask) && !machine(x.example), key + ': разделите ввод. Служебные данные заполняет бот')
+    assert.ok(!/^(?:id|код|из системы|пользователь|из бота|ввод вручную)$/iu.test(plain(x.source)),
+      key + ': где человек видит это значение до ввода?')
+    if (x.lookup !== undefined) assert.ok(filled(x.lookup), key + ': объясните, что ищем без записи данных')
+    if (x.format !== undefined) assert.ok(filled(x.format), key + ': укажите понятный формат')
+  }
+  const lists = spec.settingsLists ?? []
+  assert.ok(Array.isArray(lists) && lists.every(l => filled(l?.name) && filled(l.where) && filled(l.example)),
+    'human.settingsLists: нужны имя, место примера и пример записи')
+  for (const s of settings.filter(v => v?.storage === 'list')) {
+    assert.ok(lists.some(l => l.name === s.name || l.settings?.includes(s.name)), 'Добавьте пример настройки из списка для ' + s.name)
+  }
+  if (Object.values(spec.inputs).some(x => !x.lookup)) {
+    assert.ok(filled(spec.correct) && !menu.has(spec.correct), 'human.correct: укажите отдельную кнопку исправления')
+  }
+}
+
+function inspect (bot, spec) {
+  const issues = []
+  for (const m of bot.messages || []) {
+    const blocks = typeof m.message === 'string' ? JSON.parse(m.message) : m.message
+    for (const b of blocks || []) {
+      const t = plain(b.text)
+      if (!b.dontwaitanswer && b.answervar && instruction.test(t) && machine(t)) {
+        issues.push('Блок ' + (b.name || b.id) + ': сложная строка. Дайте выбор записи и запросите только новый факт')
+      }
+    }
+  }
+  for (const g of bot.global || []) {
+    if (!filled(g.note) || !example.test(g.note)) {
+      issues.push('Настройка «' + g.name + '»: добавьте понятное примечание с безопасным примером значения')
+    }
+  }
+  for (const list of spec?.settingsLists || []) {
+    if (!filled(list.name) || !filled(list.example) || !filled(list.where) || !(bot.lists || []).some(x => x.name === list.name)) {
+      issues.push('Для списка настроек нужны точное имя, пример записи и место, где его видит владелец')
+    }
+  }
+  return issues
+}
+
+function ask (field, prompt, key) {
+  const end = plain(prompt).split(/\n/).map(plain).filter(Boolean).slice(-2)
+  assert.ok(end.some(line => line.includes(field.ask)), key + ': перед вводом покажите в конце сообщения, что нужно прислать')
+  if (field.format) assert.ok(end.some(line => line.includes(field.example)),
+    key + ': покажите пример специального формата рядом с вопросом')
+}
+
+function route (spec, flow) {
+  const { expand } = require('./workflow-route')
+  const last = new Map(), roles = new Map()
+  const buttons = [], fields = [], entered = new Map(), editing = new Set()
+  let corrected = false
+  for (const r of flow.route || []) {
+    const id = String(r.actor)
+    if (r.as !== undefined) {
+      assert.ok(spec.roles.some(x => x.name === r.as), r.key + ': неизвестная роль')
+      if (roles.get(id) !== r.as) { entered.delete(id); editing.delete(id); last.delete(id) }
+      roles.set(id, r.as)
+    }
+    const role = roles.get(id)
+    const action = flow.actions[r.key]
+    assert.ok(role, r.key + ': укажите as при первом действии участника')
+    if (r.negative !== undefined) assert.equal(r.negative, true)
+    if (r.negative) {
+      assert.equal(action.full, 'refusal', r.key + ': отрицательный ввод требует проверки отказа')
+      assert.ok(r.inputHash && !r.press, r.key + ': отрицательный ввод нужно передать через send')
+    }
+    if (!r.negative && r.press) buttons.push([role, r.press])
+    if (spec.correct && r.press === spec.correct && !r.negative) editing.add(id)
+    if (r.field || (r.inputHash && !r.negative)) {
+      const field = Object.hasOwn(spec.inputs, r.field) && spec.inputs[r.field]
+      assert.ok(field && r.inputHash && !r.press && !r.negative, r.key + ': свяжите ручной ввод с human.inputs через field')
+      assert.equal(field.role, role, r.key + ': другая роль заполняет поле')
+      ask(field, last.get(id), r.field)
+      const seen = entered.get(id) || new Map()
+      if (editing.delete(id) && seen.has(r.field) && seen.get(r.field) !== r.inputHash && !field.lookup) corrected = true
+      seen.set(r.field, r.inputHash)
+      entered.set(id, seen)
+      fields.push(r.field)
+    }
+    const target = expand(action, r.values, r.key)
+    if (target.text && instruction.test(target.text)) assert.ok(!machine(target.text),
+      r.key + ': сложная инструкция на экране. Замените технический ввод выбором или вопросом')
+    if (target.text && setup.test(target.text)) assert.ok(spec.roles.some(x => x.name === role && x.owner === true),
+      r.key + ': инструкция по настройке видна не владельцу')
+    last.set(id, target.text)
+  }
+  return { buttons, fields, corrected }
+}
+
+function coverage (spec, routes) {
+  const buttons = routes.flatMap(r => r.buttons)
+  const fields = new Set(routes.flatMap(r => r.fields))
+  for (const r of spec.roles) {
+    if (!r.receiveOnly) assert.ok(buttons.some(([role, label]) => role === r.name && label === r.button),
+      r.name + ': не проверено нажатие «' + r.button + '»')
+  }
+  for (const field of Object.keys(spec.inputs)) assert.ok(fields.has(field), 'Не пройден ввод ' + field)
+  if (spec.correct) assert.ok(routes.some(r => r.corrected), 'Нужно нажать исправление и ввести другое значение ранее заполненного поля')
+}
+
+// Used both before packaging and at the real incoming webhook, including ui.step.
+function input (value, row) {
+  if (row?.negative) {
+    assert.equal(createHash('sha256').update(JSON.stringify(value)).digest('hex'), row.inputHash,
+      row.key + ': отрицательный ввод отличается от модели')
+    return
+  }
+  assert.ok(filled(value), 'Для обычного ввода нужна строка от человека')
+  assert.ok(!machine(value), 'Не просите человека собирать JSON, системные реквизиты или строку данных. Используйте кнопки, форму или загрузку источника')
+  if (row) {
+    assert.ok(row.field && row.inputHash, row.key + ': фактический ввод не описан в модели')
+    assert.equal(createHash('sha256').update(JSON.stringify(value)).digest('hex'), row.inputHash, row.key + ': ввод отличается от модели')
+  }
+}
+
+function observer (spec) {
+  const last = new Map(), roles = new Map()
+  let invalid = false
+  const protect = fn => (...args) => {
+    try { return fn(...args) } catch (e) { invalid = true; throw e }
+  }
+  return {
+    before: protect((channel, body, row) => {
+      const msg = body.message
+      const text = channel === 'tg' ? msg?.text : body.update_type === 'message_created' ? msg?.body?.text : undefined
+      const actor = channel === 'tg' ? (msg?.chat?.id ?? body.callback_query?.from?.id)
+        : (body.callback?.user?.user_id ?? msg?.sender?.user_id ?? body.chat_id)
+      if (row?.as && actor != null && String(actor) === String(row.actor)) roles.set(String(actor), row.as)
+      if (!filled(text) || (text === '/start' && !row?.inputHash)) return
+      const id = String(actor)
+      assert.ok(row && String(row.actor) === id, 'Ввод вне маршрута участника')
+      input(text, row)
+      if (row.negative) return
+      const field = spec.inputs[row.field]
+      assert.ok(field && field.role === roles.get(id), row.key + ': чужой ввод')
+      ask(field, last.get(id), row.field)
+    }),
+    after: protect((channel, rows, row) => {
+      for (const r of rows) {
+        if (r.отказ || !['sendMessage', 'editMessageText', 'max:POST /messages', 'max:PUT /messages'].includes(r.метод)) continue
+        const j = r.j || {}, id = String(channel === 'tg' ? j.chat_id : j.query?.user_id ?? j.query?.chat_id ?? (r.метод === 'max:PUT /messages' ? row?.actor : undefined))
+        if (!filled(j.text)) continue
+        if (setup.test(j.text)) assert.ok(spec.roles.some(x => x.owner === true && x.name === roles.get(id)),
+          'Инструкция по конструктору показана не владельцу')
+        last.set(id, j.text)
+      }
+    }),
+    finish () { assert.ok(!invalid, 'Скрытая ошибка маршрута пользователя') }
+  }
+}
+
+module.exports = { design, inspect, machine, input, route, coverage, observer }

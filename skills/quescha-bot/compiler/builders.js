@@ -6,7 +6,7 @@ const enums = require('./schema/enums.json')
 
 const CFGKEY = {
   payment: 'payment', crm: 'crm', gsheets: 'gsheets', getdata: 'getdata',
-  links: 'links', sendmedia: 'acceptmedia', tgchannel: 'tgchannel',
+  links: 'links', sendmedia: 'acceptmedia', extractdoc: 'extractdoc', tgchannel: 'tgchannel',
   maxchannel: 'maxchannel', checktags: 'checktags', chatgpt: 'chatgpt',
   webapp: 'webapp', jscode: 'jscode', gcalendar: 'gcalendar', gdrive: 'gdrive',
   yadisk: 'yadisk', referal: 'referal'
@@ -592,6 +592,10 @@ const builders = {
     for (const key of Object.keys(extra || {})) if (key !== 'keep') throw new Error('Неизвестное поле у медиа: ' + key)
     if (extra && extra.keep === true) config.keep = true
     return wrap('sendmedia', { acceptmedia: config })
+  },
+  extractdoc (params) {
+    const cfg = require('../checks/extractschema').validate(params)
+    return wrap('extractdoc', { extractdoc: { ...cfg, fields: (cfg.fields || []).map(f => ({ ...f })), ocr: cfg.ocr || false } })
   },
   gsheets (params) {
     const p = params || {}

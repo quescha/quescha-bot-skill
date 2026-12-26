@@ -55,6 +55,7 @@ function run (datapath, opts) {
   // Настоящая ошибка под своим именем: в разборе мёртвых сценариев err
   // затеняют замечанием, и вот через это имя до неё всё равно можно дойти
   const errRaw = err
+  if (o.human) for (const issue of require('./workflow-human').inspect(bot, o.human)) err(issue)
   const ok = (m) => console.log('  ok: ' + m)
   const head = (t) => { console.log('\n' + '─'.repeat(70)); console.log(t) }
 
@@ -714,6 +715,13 @@ function run (datapath, opts) {
       // считается заполненным этим шагом.
       const rep = /varstore\s*\[\s*['"]([^'"]*)['"]\s*\+/g
       while ((m = rep.exec(a.jscode.data))) if (m[1]) out.push(m[1] + '*')
+    }
+    if (a.action && a.action.value === 'extractdoc' && a.extractdoc) {
+      for (const key of ['status', 'reason', 'rows', 'count', 'missing', 'preview', 'ocr']) out.push('docread_' + key)
+      if (a.extractdoc.mode === 'text') out.push('docread_text')
+      if (Array.isArray(a.extractdoc.fields)) {
+        for (const f of a.extractdoc.fields) if (f && f.type === 'value') out.push('docread_' + f.key)
+      }
     }
     // Платёж возвращает данные не туда, откуда ушёл: ссылку заполняет
     // «сформировать ссылку», а результат, сумму и всё, что положили
@@ -2597,6 +2605,13 @@ function run (datapath, opts) {
     // внутренности мёртвого сценария не считаем ошибками: сам он уже назван
     const err = dead.has(e.name) ? warn : errRaw
     const acts = JSON.parse(e.actions)
+    for (let i = 0; i < acts.length; i++) {
+      const a = acts[i]
+      if (!a.action || a.action.value !== 'extractdoc') continue
+      try {
+        require('./extractschema').checkStep(acts, i)
+      } catch (ex) { err('«' + e.name + '» / «' + a.name + '»: ' + ex.message) }
+    }
     const reads = acts.some(a => liveText(a).indexOf('media_url') > -1)
     if (!reads) {
       // ссылка помянута только в поле, которое этот тип запроса не читает
@@ -2675,7 +2690,9 @@ function run (datapath, opts) {
       const emp = a.acceptmedia && a.acceptmedia.to === 'employee'
       // «keep» — файл остаётся на сервере, ссылку кладут в список
       const keep = a.acceptmedia && a.acceptmedia.keep === true
-      if (!to.length && !emp && !todisk && !toai && !togroup && !byjs && !keep) {
+      const parsed = (a.conditions || []).some(c => !c.exit && c.nextaction &&
+        acts.some(step => step.id === c.nextaction.value && step.action && step.action.value === 'extractdoc'))
+      if (!to.length && !emp && !todisk && !toai && !togroup && !byjs && !keep && !parsed) {
         err('«' + e.name + '» / «' + a.name + '»: у приёма медиа нет ни адресата, ни сохранения на диск — ' +
           'файл не останется нигде: копия на сервере удаляется примерно через минуту. ' +
           'Либо перешли сотруднику или администратору (ClientID, Messenger, BotID), ' +

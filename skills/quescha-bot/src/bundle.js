@@ -8,6 +8,8 @@ const file = 'bundle-manifest.json'
 const required = ['SKILL.md', 'bin/quescha-bot.js', 'src/cli.js', 'src/workspace.js', 'src/review.js',
   'checks/dryrun.js', 'checks/workflow-coverage.js', 'checks/run-budget.js', 'checks/run-progress.js',
   'checks/workflow-cases.js', 'checks/workflow-contracts.js', 'checks/workflow-smoke.js',
+  'checks/workflow-route.js',
+  'checks/workflow-human.js', 'checks/extractschema.js',
   'references/coverage-example.json', 'references/planning.md',
   'compiler/index.js', 'references/checks.md', 'references/traps.md',
   'references/generation-guide.md', 'references/format.md', 'references/instruction-manifest.json',

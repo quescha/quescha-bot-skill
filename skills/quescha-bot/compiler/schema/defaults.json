@@ -296,7 +296,11 @@
     "referal": {
       "op": []
     },
-    "createdoc": []
+    "createdoc": [],
+    "extractdoc": {
+      "fields": [],
+      "ocr": false
+    }
   },
   "ops": {
     "operation": {
