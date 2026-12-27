@@ -97,6 +97,7 @@ function validateExport (bot) {
   const listHeaders = new Map()
   for (const [i, list] of bot.lists.entries()) {
     const p = `lists[${i}]`
+    if (list.blockOnFull !== undefined && typeof list.blockOnFull !== 'boolean') error('E_LIST_POLICY', p + '.blockOnFull', 'Для защиты списка укажите true или false')
     if (!text(list.name)) error('E_LIST_NAME', `${p}.name`, 'У списка должно быть название')
     ref(list.BotGroupId, idMaps.groups, `${p}.BotGroupId`, error)
     const headers = parseJsonString(list.headers, `${p}.headers`, Array.isArray, 'JSON-строкой с массивом колонок', error)

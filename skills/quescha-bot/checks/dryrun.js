@@ -716,6 +716,17 @@ function run (datapath, opts) {
       const rep = /varstore\s*\[\s*['"]([^'"]*)['"]\s*\+/g
       while ((m = rep.exec(a.jscode.data))) if (m[1]) out.push(m[1] + '*')
     }
+    for (const op of a.operations || []) {
+      const target = op.oplistaction?.value === 'addrow' ? op.namelist :
+        op.oplistiterate?.value === 'addtolist' ? op.oplisttarget : null
+      if (target && bot.lists.some(list => list.blockOnFull && String(list.id) === String(target.value))) {
+        for (const key of ['ok', 'status', 'limit', 'count', 'added']) out.push('list_write_' + key)
+      }
+    }
+    if (a.action && a.action.value === 'createdoc' && a.doc && a.doc.waitsend === true) {
+      for (const key of ['ok', 'status', 'format', 'total', 'accepted']) out.push('doc_send_' + key)
+      if (a.doc.doclinkvar) out.push(a.doc.doclinkvar)
+    }
     if (a.action && a.action.value === 'extractdoc' && a.extractdoc) {
       for (const key of ['status', 'reason', 'rows', 'count', 'missing', 'preview', 'ocr']) out.push('docread_' + key)
       if (a.extractdoc.mode === 'text') out.push('docread_text')
@@ -2549,6 +2560,14 @@ function run (datapath, opts) {
   let docitems = 0
   for (const e of bot.external) {
     for (const a of JSON.parse(e.actions)) {
+      if (a.action && a.action.value === 'createdoc' && a.doc && a.doc.waitsend === true) {
+        const d = a.doc
+        const label = '«' + e.name + '» / «' + a.name + '»'
+        if (!d.docto && !d.docxto && !d.emailcheck && !d.emailxcheck && !d.messengercheck && !d.messengerxcheck) {
+          err(label + ': ожидание квитанции требует отправки хотя бы одному получателю. Сохранения ссылки недостаточно')
+        }
+        if (/^doc_send_/.test(d.doclinkvar || '')) err(label + ': для ссылки выберите имя без служебного префикса doc_send_')
+      }
       for (const it of a.createdoc || []) {
         docitems++
         const where = '«' + e.name + '» / «' + a.name + '», метка «' + it.name + '»'

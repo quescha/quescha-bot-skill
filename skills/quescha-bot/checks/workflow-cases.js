@@ -4,7 +4,26 @@ const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
-// Pass this function to date-dependent logic. Real timers keep running.
+// One independently declared business day for model, document and native scenario.
+function scenarioTime ({ instant, timeZone, day, valid = [] }) {
+  assert.ok(typeof instant === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(instant),
+    'Укажите дату и время с часовым поясом')
+  assert.ok(typeof timeZone === 'string' && timeZone.trim(), 'Нужен часовой пояс аккаунта')
+  const epoch = Date.parse(instant)
+  assert.ok(Number.isSafeInteger(epoch))
+  const format = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  const date = ms => format.format(ms)
+  assert.equal(date(epoch), day, 'День аккаунта не совпал с эталоном сценария')
+  for (const { from, to } of valid) {
+    for (const value of [from, to]) {
+      assert.match(value, /^\d{4}-\d\d-\d\d$/)
+      assert.equal(new Date(value).toISOString().slice(0, 10), value)
+    }
+    assert.ok(from <= day && day <= to, 'Документ вне срока на ' + day)
+  }
+  return { epoch, day, date, timeZone, now: movingClock(epoch) }
+}
+
 function movingClock (epoch) {
   assert.ok(Number.isSafeInteger(epoch) && Number.isFinite(new Date(epoch).getTime()), 'Нужен момент UTC в мс')
   const start = process.hrtime.bigint()
@@ -309,4 +328,4 @@ async function aiTimeout ({ read, install, request, limitMs, delayMs, verify, dr
 }
 
 module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork,
-  checkDecisions, checkReplay, manualSummary, staleAction, aiTimeout, checkMenus, movingClock, timerStages, timerProtocol }
+  checkDecisions, checkReplay, manualSummary, staleAction, aiTimeout, checkMenus, movingClock, scenarioTime, timerStages, timerProtocol }

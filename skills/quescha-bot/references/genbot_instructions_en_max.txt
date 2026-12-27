@@ -3448,7 +3448,7 @@ LISTS AND VARIABLES — the "Data operations" action
 
 qb.cfg.listAdd(ctx.lists["Requests"], { "Name": "#{name}", "Phone": "#{phone}" })
     add a row to a list
-    Standard plans allow at least 100,000 rows per list. At capacity a new row can displace the oldest. Usually no special handling is needed for stale records. If older rows are essential for access, outstanding work or balances, you may set an explicit bot limit. Explain it in advance and show how to continue safely.
+    Standard plans allow at least 100,000 rows. By default temporary data rotates out the oldest row. For history, access, open obligations or balances set blockOnFull: true on the list record in lists (not in headers or qb.cfg.listAdd). The engine reads the current tariff limit automatically. Do not request an API key or a manual limit. Use a dedicated qb.step for one protected write with branches:[{cond:"#{list_write_ok} = 1",next:"saved"},{cond:"#{list_write_status} = full",next:"full"}], next:"error". Confirm and clear drafts only after success. On full preserve the draft and guide the owner to free space. list_write_status is saved/full/error, list_write_limit is the current limit, list_write_count is the row count after this operation, list_write_added is the number inserted. Check immediately after writing. A protected batch is all or nothing. The lock covers one list append only, not a sequence of actions. Test refusal and two writes competing for one free slot.
 
 qb.cfg.listRead(ctx.lists["Orders"], { "Number": "number", "Sum": "sum" }, filter)
     read rows into variables. If several were selected, the variables become
@@ -4877,6 +4877,7 @@ qb.cfg.crm("send", { account: crmAccount, send: [ … ] })
     CRM. The contents of send/accept are set by the integration recipe — do not invent them yourself
 
 qb.cfg.doc([ { type: "variable", name: "name", value: "#{name}" } ], { file: "…", url: "", filename: "", pdf: true })
+For a send-dependent transition add waitsend:true to the second argument of qb.cfg.doc and configure actual recipients. This is optional on every channel and by email. The default is background sending. In qb.step use branches:[{cond:"#{doc_send_ok} = 1", next:"accepted"}], next:"review". Only acknowledgement for ALL requested sends sets doc_send_ok to 1. Otherwise it is 0. doc_send_status is accepted, partial, error or unconfirmed. doc_send_accepted and doc_send_total count confirmed and processed sends per recipient and output format. doc_send_format is file, link (text chats, temporary URL for 30 minutes), mixed or none. Reserve doc_send_* for the result, use a different doclinkvar. Avoid public comments and marketplace reviews. Never infer human receipt from a service acknowledgement. If required ask the recipient to confirm. Do not blindly resend to everyone on partial or unconfirmed. Test refusal, missing receipt, missing file and mixed results separately.
     a document from a template. Elements:
       "variable"              Variable
       "cycle"                 Loop
