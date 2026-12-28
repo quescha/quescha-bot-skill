@@ -576,7 +576,14 @@ This sends all extracted text to the owner's provider even with local OCR.
 Inform the sender before upload. Use only the owner's account credentials,
 verify the result with a person and offer manual entry before saving.
 Every extractdoc mode requires the «Бизнес» plan or higher after trial.
-For «Старт», offer a separate manual path before asking for an upload.
+On a supported plan, offer manual entry before asking for an upload.
+Determine the minimum plan for all features yourself, excluding trial access.
+JS and HTTP require API access. Document creation needs its own permission.
+These actions require «Бизнес» or higher. Trace the whole route from role
+entry to the final result before requesting input. On extraction or AI
+failure, retain manual entry, permission checks and confirmation.
+Promise manual entry on «Старт» only if the full route works without
+higher-tier actions, including permissions, reconciliation and saving.
 ocr: false reads text only. true uses free server OCR (default for scans).
 Use "account" only on explicit owner request for a vision model. Inform the
 sender before transferring images and offer manual entry. The key belongs
