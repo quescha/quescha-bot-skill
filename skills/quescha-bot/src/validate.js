@@ -56,8 +56,24 @@ function validateExport (bot) {
     for (const [j, action] of (actions || []).entries()) {
       if (!Array.isArray(action?.conditions)) continue
       for (const [k, c] of action.conditions.entries()) {
-        if (!c?.exit || c.exittype !== 'startmes' || !c.startmesnum) continue
-        targets.push({ target: c.startmesnum, path: `${p}.actions[${j}].conditions[${k}].startmesnum` })
+        if (!c?.exit) continue
+        const at = `${p}.actions[${j}].conditions[${k}]`
+        if (c.exittype === 'startmes' && c.startmesnum) {
+          targets.push({ target: c.startmesnum, path: at + '.startmesnum' })
+        }
+        // Only the actual caller can expose a button. A JS dictionary of
+        // every block in the bot is not proof that a dynamic edge exists.
+        if (c.exittype !== 'back' || !Array.isArray(c.exitbtn)) continue
+        for (const [n, button] of c.exitbtn.entries()) {
+          if (button?.action !== 'nextmessage') continue
+          const path = at + '.exitbtn[' + n + '].nextMessage'
+          const target = button.nextMessage
+          if (typeof target !== 'string' || !target.trim()) {
+            error('E_ACTION_REF_SHAPE', path, 'nextMessage кнопки сценария должен быть непустой строкой')
+          } else if (!target.includes('#{')) {
+            targets.push({ target, path, button: true })
+          }
+        }
       }
     }
     if (targets.length) starts.set(String(scenario.id), { name: scenario.name, targets })
@@ -198,7 +214,11 @@ function validateBlocks (blocks, base, externalNames, referencedExternal, starts
     if (!ref || ref.value == null) return
     const scenario = starts.get(String(ref.value))
     if (!scenario || scenario.name !== ref.label) return
-    for (const { target, path } of scenario.targets) {
+    for (const { target, path, button } of scenario.targets) {
+      if (button) {
+        link(from, target, path, 'action')
+        continue
+      }
       if (typeof target !== 'string' && typeof target !== 'number') continue
       const n = Number(target)
       if (!Number.isNaN(n) && n < 10000) {

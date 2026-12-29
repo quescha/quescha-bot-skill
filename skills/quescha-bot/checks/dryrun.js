@@ -78,6 +78,9 @@ function run (datapath, opts) {
   // Это ограничение проверки, а не бота: чтобы считать иначе, справочник
   // пришлось бы вести по шагам, а ссылки на блок в общих сценариях
   // указывают на все шаги сразу и различить их нечем
+  const badNames = unsupportedNames(bot.external || [])
+  if (badNames.length) err('В операциях с переменными не поддерживается [FirstName]. Используйте [Name] или [FullName]. Сценариев: ' +
+    badNames.length + ', пример: «' + badNames[0] + '»')
   const allBlocks = {}
   const blocksOf = {}
   const clones = {}
@@ -1642,8 +1645,8 @@ function run (datapath, opts) {
           if (c.exittype === 'startmes' && c.startmesnum) jumps++
         }
       }
-      // Блок, который ничего не показывает, двух сообщений подряд дать
-      // не может: его собственное сообщение пустое и не отправляется.
+      // Пустой блок сам не отправляет сообщение. Риск автоматического
+      // ввода на открывшемся вопросе рассматривает checkSilentInput.
       // Такие технические блоки — законный способ провести подписчика
       // цепочкой «без ожидания» до блока с задержкой: задержка читается
       // только у блока, на который пришли ПЕРЕХОДОМ, и цепочку до неё
@@ -1667,7 +1670,11 @@ function run (datapath, opts) {
       }
     }
   }
-  ok('блоков без ожидания ответа: ' + dwachecked + ', двойного шага нет')
+  ok('блоков без ожидания ответа: ' + dwachecked)
+  // Выход может быть недостижим при конкретной роли или состоянии.
+  // Показываем кандидатов для проверки без ложной ошибки приёмки.
+  const silentInput = checkSilentInput(Object.values(allBlocks).map(x => x.block), bot.external || [])
+  if (silentInput.length) console.log('CHECK_SILENT_INPUT', JSON.stringify(silentInput))
 
   // ── 8а. Двойной вызов сценария ───────────────────────────────────────────
   head('8а. ВЫЗОВЫ СЦЕНАРИЕВ: один и тот же не выполняется дважды')
@@ -4038,7 +4045,7 @@ function run (datapath, opts) {
   console.log(errors === 0
     ? 'ПРОГОН ПРОЙДЕН. Ошибок нет' + (warns ? ', замечаний: ' + warns : '')
     : 'ОШИБОК: ' + errors + ', замечаний: ' + warns)
-  return { errors: errors, warns: warns }
+  return { errors: errors, warns: warns, ...(silentInput.length ? { silentInput } : {}) }
 }
 
 // For generated dispatchers with literal route values. Call before packaging
@@ -4127,4 +4134,55 @@ function checkButtonSet (button, values, expectedCount) {
   return expectedCount
 }
 
-module.exports = { run, checkRouteTargets, checkTelegramCallbacks, checkButtonSet }
+// A silent callback can still consume the next answer via automatic continuation.
+function checkSilentInput (blocks, scenarios) {
+  const byId = new Map(blocks.map(m => [String(m.id), m]))
+  const incoming = new Set()
+  const buttons = list => {
+    for (const btn of list || []) {
+      if (btn.action === 'nextmessage') incoming.add(String(btn.nextMessage?.value ?? btn.nextMessage))
+    }
+  }
+  for (const m of blocks) {
+    buttons(m.btn)
+    for (const c of m.conditionlist || []) if (c.nextmessage?.value) incoming.add(String(c.nextmessage.value))
+  }
+  const redirects = new Map()
+  for (const s of scenarios) {
+    const dest = new Set()
+    let actions
+    try { actions = JSON.parse(s.actions) } catch { continue }
+    if (!Array.isArray(actions)) continue
+    for (const a of actions) for (const c of a.conditions || []) {
+      buttons(c.exitbtn)
+      buttons(c.sendtobtn)
+      if (!c.exit || c.exittype !== 'startmes' || (c.startmestime && c.startmestimedata)) continue
+      const next = byId.get(String(c.startmesnum))
+      if (next?.answervar && !next.dontwaitanswer) dest.add(next.id)
+    }
+    redirects.set(s.id, dest)
+  }
+  const issues = []
+  for (const m of blocks) {
+    if (!m.dontwaitanswer || !m.externalbefore || !incoming.has(String(m.id)) ||
+        String(m.text || '').replace(/\[Actions\]|\[External\]/g, '').trim() || m.btn?.length) continue
+    const targets = redirects.get(m.externalbefore.value)
+    if (targets?.size) issues.push({ id: m.id, targets: [...targets] })
+  }
+  return issues
+}
+
+// Check actual substitution fields only, never JS source or user examples.
+function unsupportedNames (scenarios) {
+  const names = []
+  for (const s of scenarios) {
+    let steps
+    try { steps = JSON.parse(s.actions) } catch { continue }
+    if (Array.isArray(steps) && steps.some(a => Array.isArray(a?.operations) &&
+      a.operations.some(o => o?.type === 'vars' && Array.isArray(o.varsave) &&
+        o.varsave.some(v => v?.value === '[FirstName]')))) names.push(s.name)
+  }
+  return names
+}
+
+module.exports = { run, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }

@@ -9,10 +9,13 @@ function positive (name, value) {
   return value
 }
 
-function runBudget ({ steps, stepMs, timeoutMs, outerMs }) {
+function runBudget ({ steps, stepMs, timeoutMs, outerMs, extraMs = 0 }) {
+  if (extraMs !== 0) positive('extraMs', extraMs)
   const minimumMs = positive('steps', steps) * positive('stepMs', stepMs)
   // 50% на обработку событий, минута на старт и завершение сценария.
-  const recommendedMs = positive('recommendedMs', Math.ceil(minimumMs * 1.5) + 60000)
+  // Явные затраты сверх окон (например, реальный таймаут ИИ) могут
+  // превышать обычный резерв. Не прибавляем их к нему второй раз.
+  const recommendedMs = positive('recommendedMs', minimumMs + Math.max(Math.ceil(minimumMs / 2), extraMs) + 60000)
   const runMs = timeoutMs === undefined ? recommendedMs : positive('timeoutMs', timeoutMs)
   // Резерв на подготовку и очистку окружения за пределами сценария.
   const recommendedOuterMs = positive('recommendedOuterMs', Math.max(runMs, recommendedMs) + 300000)
@@ -31,7 +34,7 @@ function runBudget ({ steps, stepMs, timeoutMs, outerMs }) {
 
 function budgetFromArgs (args) {
   const flags = new Map([
-    ['--steps', 'steps'], ['--step-ms', 'stepMs'],
+    ['--steps', 'steps'], ['--step-ms', 'stepMs'], ['--extra-ms', 'extraMs'],
     ['--timeout-ms', 'timeoutMs'], ['--outer-ms', 'outerMs']
   ])
   const options = {}

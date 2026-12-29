@@ -110,3 +110,21 @@ test('overlapping blocks are rejected', () => {
   bot.messages[0].message = JSON.stringify(blocks)
   assert.ok(codes(validateExport(bot)).includes('E_BLOCK_OVERLAP'))
 })
+
+test('only a reachable exit button links to its literal target in the calling message', () => {
+  const button = { action: 'nextmessage', nextMessage: 'remind00' }
+  const condition = { exittype: 'back', startmesnum: '', exitbtn: [button] }
+  const unreachable = opts => reminder({ condition, ...opts }).issues.some(i => i.code === 'W_BLOCK_UNREACHABLE' && i.path === 'messages[0].remind00')
+  assert.equal(unreachable({}), false)
+  for (const opts of [{ orphan: true }, { detached: true }, { wrongId: true },
+    { condition: { ...condition, exit: false } },
+    { condition: { ...condition, exitbtn: [{ ...button, nextMessage: '#{targets}' }] } },
+    { condition: { ...condition, exitbtn: [{ ...button, action: 'nextdata' }] } }]) {
+    assert.equal(unreachable(opts), true)
+  }
+  assert.ok(codes(reminder({ condition, payment: true })).includes('E_PAYMENT_INCOMING'))
+  for (const [nextMessage, code] of [['absent00', 'E_BLOCK_TARGET'], [{ value: 'remind00' }, 'E_ACTION_REF_SHAPE']]) {
+    const got = reminder({ condition: { ...condition, exitbtn: [{ ...button, nextMessage }] } })
+    assert.ok(got.issues.some(i => i.code === code && i.path.endsWith('.exitbtn[0].nextMessage')))
+  }
+})

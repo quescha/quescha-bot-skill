@@ -1062,6 +1062,8 @@ block" on EVERY path, dontwaitanswer must be false — the scenario decides.
 Put the mark only where the scenario leads nowhere: it calculated, wrote,
 returned text into [Actions] — and on in order.
 
+Also check a silent block reached by a button or transition. If externalbefore immediately opens a prompt with answervar via startmes, the original dontwaitanswer flag may feed the synthetic "..." into the prompt before the person replies. Turn off dontwaitanswer on that source block for this route and verify its other exits. For return, correction and cancellation, expect one prompt with no write or validation error until a real reply. Test delayed starts separately, including the last deadline with no replacement.
+
 ONE SCENARIO — ONE CALL. If a scenario is assigned both to the transition from a block (externalafter in conditionlist) and to the next block (externalbefore), it runs TWICE in a row: the request is written twice, the counter is increased twice, the client gets two identical messages. No error is visible anywhere — just duplicates in the list. The rule: a scenario that writes or sends something is called ONCE. If the result is needed in a message too, put it only on the externalbefore of a block with [Actions]; the variables of the previous block (answervar) are already filled by that moment.
 
 A SCENARIO ON A BLOCK TRANSITION (externalafter) CANNOT ANSWER WITH ITS OWN MESSAGE. The engine reads "go to block", "end the scenario" and "launch a reminder" from it: its own exit message (exitmes, exitbtn, exitmedia) is NOT sent AT ALL — the block has already been shown, the answer received, there is nowhere to return the text.
@@ -1483,7 +1485,7 @@ Substitutions are performed strictly in stages, one after another:
    selections, processed by a repeated pass).
 2) Answer templates: [ALastID], [ALast], [AnswerID(id)], [AnswerN], [Answer]/[A].
 3) Scenario data: [DataN].
-4) Subscriber data: [Name], [FullName], [ClientID], [Messenger], [BotID], dates,
+4) Subscriber data: [Name], [FullName] (there is no [FirstName] placeholder), [ClientID], [Messenger], [BotID], dates,
    [GenStrN], [GenNumN], referral templates etc.
 5) Calculation functions: [DaysBetween], [Round], [SumInWords], [AddDate],
    [AddMinutes], [WeekDay], [DiffDates], [DiffMinutes], [StrLen], [GeneratePhone].
@@ -3629,6 +3631,7 @@ A VARIABLE CANNOT BE CLEARED WITH AN EMPTY VALUE. The engine skips an assignment
 CORRECT: write a noticeable value into such a variable — "no", "none", "0" — and compare exactly with it. The same with reminders like "where they came from": set "trip" on entry from a trip and "list" on entry from a list, not an empty value.
 THE SAME WITH A GLOBAL VARIABLE IN AN ASSIGNMENT. The owner cleared "Employee code" — the assignment "#{g_Employee code}" is skipped, and the variable keeps the previous code: an entry that should close stays open. Take the setting with a marker in front — "~#{g_Employee code}" — and cut "~" in code: String(varstore['code']).replace(/^~/, ''). Reset a variable only with JS code: varstore['x'] = ''.
 A REPEATED /START RESETS ALL OF A PERSON'S PERSONAL VARIABLES. What must survive /start — consent to data processing, a request in progress, the chosen city — keep AS A LIST ROW by the autofields ClientID/Messenger/BotID and read it from there. In a personal variable — only what can be lost: a form step, a waiting marker. "Consent already given" is reading your own rows of the "Consents" list with the needed policy edition, not a variable "agreed".
+If the bot promises to resume work, test re-entry before long scenarios. Clear only the restarting participant’s session variables, retain list rows and reopen their draft. Verify the identifier, revision and permissions. Test recovery after a refused write separately if promised.
 AN ASSIGNMENT TREATS A VALUE WITH A MINUS AS AN EXPRESSION. "2026-09-25" becomes 1992,
 "12-3" — 9. In an ordinary variable single quotes save it: "'#{day}'"
 is written as text. In a GLOBAL variable the value is evaluated twice —
