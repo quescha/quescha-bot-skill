@@ -9,6 +9,50 @@ const { validateExport } = require('../skills/quescha-bot/src/validate')
 const starter = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../skills/quescha-bot/assets/starter/bot.json'), 'utf8'))
 const codes = result => result.issues.filter(x => x.severity === 'error').map(x => x.code)
 
+function reminder (opts = {}) {
+  const bot = starter()
+  const message = bot.messages[0]
+  const blocks = JSON.parse(message.message)
+  const source = opts.orphan ? { ...blocks[0], id: 'orphan00', order: 4, x: 4500, btn: [] } : blocks[0]
+  if (opts.orphan) blocks.push(source)
+  const reminder = { ...blocks[1], id: 'remind00', name: 'Напоминание', x: 5000, order: blocks.length, btn: [] }
+  blocks.push(reminder)
+  const call = { label: 'Поставить таймер', value: 521 }
+  if (opts.after) source.conditionlist[0].externalafter = call
+  else if (!opts.detached) source.externalbefore = { ...call, value: opts.wrongId ? 522 : 521 }
+  if (opts.repeat) reminder.externalbefore = call
+  if (opts.payment) reminder.acceptpayment = true
+  const condition = { exit: true, exittype: 'startmes', startmesnum: reminder.id, startmestime: true, startmestimedata: '1440', ...opts.condition }
+  bot.external.push({
+    id: 521, name: call.label, BotGroupId: bot.groups[0].id,
+    actions: JSON.stringify([{ action: { value: 'data' }, conditions: [condition] }])
+  })
+  message.message = JSON.stringify(blocks)
+  return validateExport(bot)
+}
+
+test('direct and delayed starts follow a reachable before/after scenario without a button', () => {
+  for (const opts of [{}, { after: true }, { repeat: true }, { condition: { startmestime: false, startmestimedata: '' } },
+    { condition: { startmesnum: '5' } }, { after: true, condition: { startmesnum: 5 } }]) {
+    assert.deepEqual(reminder(opts).issues, [])
+  }
+})
+
+test('disabled, unused, unreachable, mismatched and self-referencing scenarios do not create entry points', () => {
+  for (const opts of [{ condition: { exit: false } }, { condition: { exittype: 'back' } }, { wrongId: true },
+    { detached: true }, { orphan: true }, { detached: true, repeat: true }]) {
+    assert.ok(reminder(opts).issues.some(i => i.code === 'W_BLOCK_UNREACHABLE' && i.path === 'messages[0].remind00'))
+  }
+})
+
+test('system starts retain target and payment restrictions', () => {
+  for (const startmesnum of ['absent00', '99']) {
+    assert.ok(reminder({ condition: { startmesnum } }).issues.some(i =>
+      i.code === 'E_BLOCK_TARGET' && i.path === 'external[0].actions[0].conditions[0].startmesnum'))
+  }
+  assert.ok(codes(reminder({ payment: true })).includes('E_PAYMENT_INCOMING'))
+})
+
 test('starter is valid with no warnings', () => {
   const result = validateExport(starter())
   assert.equal(result.ok, true)

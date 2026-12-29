@@ -111,7 +111,8 @@ async function checkBot (root, bot, files) {
   const options = root ? { ...await loadDryRunOptions(root, bot, config) } : {}
   const matrix = root && path.join(root, 'coverage.json')
   if (matrix && fs.existsSync(matrix)) {
-    const { human } = JSON.parse(fs.readFileSync(matrix, 'utf8'))
+    const { human, transitionChecks } = JSON.parse(fs.readFileSync(matrix, 'utf8'))
+    require('../checks/workflow-transitions').requiredCases(transitionChecks, options.transitions)
     if (human) options.human = human
   }
   if (!files) {

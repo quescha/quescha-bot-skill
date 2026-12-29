@@ -62,7 +62,30 @@ function compile (actions, route) {
 
 // drive uses the real scenario data, including loops. model receives inputs
 // only. It cannot read the expected response through the callback argument.
-async function rehearse ({ actions, drive, model, cases, evaluate, human }) {
+// Validate the actual data array supplied to both the model and the driver.
+// Do not require or execute a scenario in the static inspector.
+function checkSteps (steps, required = []) {
+  assert.ok(Array.isArray(steps) && steps.length && Array.isArray(required), 'Нужен массив steps')
+  for (const [i, step] of steps.entries()) {
+    const where = 'steps[' + i + '] ' + (step?.key || '')
+    assert.ok(step && valid.test(step.key || '') && (label(step.actor?.id ?? step.actor) ||
+      Number.isSafeInteger(step.actor?.id ?? step.actor)), where + ': нет key или actor')
+    if (required.includes('event') || step.event !== undefined) {
+      assert.ok(step.event && typeof step.event === 'object' && !Array.isArray(step.event), where + ': нет объекта event')
+    }
+    for (const path of required) {
+      let value = step
+      for (const key of path.split('.')) {
+        assert.ok(value != null && Object.hasOwn(value, key) && value[key] != null, where + ': нет ' + path)
+        value = value[key]
+      }
+    }
+  }
+  return steps
+}
+
+async function rehearse ({ actions, drive, model, cases, evaluate, human, steps, required }) {
+  if (steps !== undefined || required !== undefined) checkSteps(steps, required)
   const expected = structuredClone(actions)
   if (cases !== undefined || evaluate !== undefined) {
     await require('./workflow-cases').checkDecisions(cases, evaluate)
@@ -101,6 +124,8 @@ async function rehearse ({ actions, drive, model, cases, evaluate, human }) {
   closed = true
   assert.ok(!busy && !failed, 'Незавершённая проверка модели')
   const result = c.finish()
+  if (steps) assert.deepEqual(route.map(r => [r.key, String(r.actor)]),
+    steps.map(s => [s.key, String(s.actor?.id ?? s.actor)]), 'Маршрут не совпадает с исходными steps')
   const copy = JSON.parse(JSON.stringify({ actions: expected, route }))
   if (human) require('./workflow-human').route(human, copy)
   assert.deepEqual(compile(copy.actions, copy.route), result, 'Маршрут не переносится в JSON')
@@ -154,4 +179,4 @@ function independentGroups (items, groupOf, idOf) {
   return [...groups].map(([name, items]) => ({ name, items }))
 }
 
-module.exports = { rehearse, compile, cursor, expand, independentGroups }
+module.exports = { rehearse, compile, cursor, expand, checkSteps, independentGroups }

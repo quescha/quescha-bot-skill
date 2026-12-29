@@ -44,13 +44,23 @@ function validateExport (bot) {
   }
 
   const externalNames = new Set()
+  const starts = new Map()
   for (const [i, scenario] of bot.external.entries()) {
     const p = `external[${i}]`
     if (!text(scenario.name)) error('E_EXTERNAL_NAME', `${p}.name`, 'У сценария должно быть название')
     else if (externalNames.has(scenario.name)) error('E_EXTERNAL_DUPLICATE', `${p}.name`, `Повторяется название «${scenario.name}»`)
     else externalNames.add(scenario.name)
     ref(scenario.BotGroupId, idMaps.groups, `${p}.BotGroupId`, error)
-    parseJsonString(scenario.actions, `${p}.actions`, value => Array.isArray(value), 'массивом действий', error)
+    const actions = parseJsonString(scenario.actions, `${p}.actions`, Array.isArray, 'массивом действий', error)
+    const targets = []
+    for (const [j, action] of (actions || []).entries()) {
+      if (!Array.isArray(action?.conditions)) continue
+      for (const [k, c] of action.conditions.entries()) {
+        if (!c?.exit || c.exittype !== 'startmes' || !c.startmesnum) continue
+        targets.push({ target: c.startmesnum, path: `${p}.actions[${j}].conditions[${k}].startmesnum` })
+      }
+    }
+    if (targets.length) starts.set(String(scenario.id), { name: scenario.name, targets })
   }
 
   const blocksByMessage = new Map()
@@ -65,7 +75,7 @@ function validateExport (bot) {
       if (!blocksByChain.has(message.BotChainId)) blocksByChain.set(message.BotChainId, [])
       blocksByChain.get(message.BotChainId).push({ message, blocks, index: i })
     }
-    validateBlocks(blocks, p, externalNames, referencedExternal, error, warn)
+    validateBlocks(blocks, p, externalNames, referencedExternal, starts, error, warn)
   }
 
   for (const [i, chain] of bot.chains.entries()) {
@@ -146,7 +156,7 @@ function validateExport (bot) {
   return result(issues)
 }
 
-function validateBlocks (blocks, base, externalNames, referencedExternal, error, warn) {
+function validateBlocks (blocks, base, externalNames, referencedExternal, starts, error, warn) {
   const byId = new Map()
   const positions = []
   for (const [i, block] of blocks.entries()) {
@@ -181,17 +191,39 @@ function validateBlocks (blocks, base, externalNames, referencedExternal, error,
     }
   }
 
+  // A scenario exit is an edge from the caller, never a new entry point.
+  // As in messageNumForStart, small numeric references are 1-based positions
+  // in this message. Delaying a transition does not change its destination.
+  const scenarioEdges = (from, ref) => {
+    if (!ref || ref.value == null) return
+    const scenario = starts.get(String(ref.value))
+    if (!scenario || scenario.name !== ref.label) return
+    for (const { target, path } of scenario.targets) {
+      if (typeof target !== 'string' && typeof target !== 'number') continue
+      const n = Number(target)
+      if (!Number.isNaN(n) && n < 10000) {
+        const block = blocks[n - 1]
+        if (block) link(from, block.id, path, 'system')
+        else error('E_BLOCK_TARGET', path, `В этом шаге нет блока с номером ${target}`)
+      } else if (typeof target === 'string' && /^[A-Za-z0-9]{8}$/.test(target)) {
+        link(from, target, path, 'system')
+      }
+    }
+  }
+
   for (const [i, block] of blocks.entries()) {
     const p = `${base}[${i}]`
     for (const [j, condition] of (block.conditionlist || []).entries()) {
       link(block.id, condition.nextmessage, `${p}.conditionlist[${j}].nextmessage`, 'block')
       scenarioRef(condition.externalafter, `${p}.conditionlist[${j}].externalafter`, externalNames, referencedExternal, error)
+      scenarioEdges(block.id, condition.externalafter)
     }
     for (const [j, button] of (block.btn || []).entries()) {
       if (button.action === 'nextmessage') link(block.id, button.nextMessage, `${p}.btn[${j}].nextMessage`, 'block')
     }
     if (block.wronganswer) link(block.id, block.wronganswer, `${p}.wronganswer`, 'block')
     scenarioRef(block.externalbefore, `${p}.externalbefore`, externalNames, referencedExternal, error)
+    scenarioEdges(block.id, block.externalbefore)
     if (String(block.text || '').includes('[Actions]') && !block.externalbefore) {
       error('E_ACTIONS_PLACEHOLDER', `${p}.text`, '[Actions] требует externalbefore')
     }

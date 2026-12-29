@@ -193,6 +193,7 @@ function workflow (root, context, stage) {
     if (context.outcomes) throw Error('Укажите testContracts только в паспорте')
     require('./workflow-contracts').validatePlan(matrix.testContracts)
   }
+  require('./workflow-transitions').requiredCases(matrix.transitionChecks)
   const errors = review(matrix, context)
   if (errors.length) throw Error(errors.join('\n'))
   // Existing locked workspaces keep their original digest and checks.
@@ -212,6 +213,7 @@ function workflow (root, context, stage) {
     fs.writeFileSync(lock, digest + '\n', { flag: 'wx' })
   } else if (stage !== 'design') throw Error('До сборки зафиксируйте план (coverage.sha256)')
   return { digest, contracts: matrix.contracts.length, pairs: matrix.pairs.length, unquoted: unquoted(matrix),
+    ...(matrix.transitionChecks && { transitionChecks: matrix.transitionChecks }),
     ...(routes ? { routes } : {}) }
 }
 

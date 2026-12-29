@@ -35,6 +35,7 @@ const WEBHOOKONLY = ['_clientid', '_messenger', '_channelid', '_request', '_requ
 function run (datapath, opts) {
   const o = opts || {}
   const bot = JSON.parse(fs.readFileSync(datapath, 'utf8'))
+  if (o.transitions !== undefined) require('./workflow-transitions').runTransitions(bot, o.transitions)
 
   // Что платёж вернёт в блок приёма: имена payloads и переменная суммы,
   // заданные при создании ссылки, — они путешествуют через платёжную систему
@@ -4037,4 +4038,21 @@ function run (datapath, opts) {
   return { errors: errors, warns: warns }
 }
 
-module.exports = { run: run }
+// For generated dispatchers with literal route values. Call before packaging
+// or from dryrun's custom callback with an independent value -> block ID map.
+function checkRouteTargets (block, variable, targets) {
+  if (!variable || !targets || !Object.keys(targets).length) throw Error('Нет назначений маршрута')
+  const marker = '#{' + variable + '}'
+  for (const [value, id] of Object.entries(targets)) {
+    const matches = block.conditionlist.filter(c => {
+      const parts = (c.cond || '').split('=')
+      return parts.length === 2 && parts[0].trim() === marker && parts[1].trim() === value
+    })
+    if (!id || matches.length !== 1 || matches[0].nextmessage?.value !== id) {
+      throw Error((block.externalbefore?.label || block.name || block.id) +
+        ': нет однозначного нативного перехода ' + variable + ' → ' + value)
+    }
+  }
+}
+
+module.exports = { run, checkRouteTargets }
