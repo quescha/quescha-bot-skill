@@ -37,6 +37,7 @@ function run (datapath, opts) {
   const bot = JSON.parse(fs.readFileSync(datapath, 'utf8'))
   if (o.telegramCallbackBytes !== undefined) checkTelegramCallbacks(bot, o.telegramCallbackBytes)
   if (o.transitions !== undefined) require('./workflow-transitions').runTransitions(bot, o.transitions)
+  if (o.ownerDesign?.blocks !== undefined) require('./workflow-source').checkAttachments(o.ownerDesign.blocks, o.human)
 
   // Что платёж вернёт в блок приёма: имена payloads и переменная суммы,
   // заданные при создании ссылки, — они путешествуют через платёжную систему
@@ -4101,4 +4102,29 @@ function checkTelegramCallbacks (bot, limits) {
   return { checked, maxBytes }
 }
 
-module.exports = { run, checkRouteTargets, checkTelegramCallbacks }
+// Check the resolved arrays, not a model which assumes every JSON caption
+// becomes a keyboard. The export validator is still required for the target.
+function checkButtonSet (button, values, expectedCount) {
+  const assert = require('node:assert/strict')
+  assert.ok(Number.isSafeInteger(expectedCount) && expectedCount >= 0, 'Укажите число кнопок')
+  const list = field => {
+    const raw = values[field]
+    const arr = typeof raw === 'string' ? JSON.parse(raw) : raw
+    assert.ok(Array.isArray(arr) && arr.length === expectedCount, 'Неверный размер набора ' + field)
+    return arr
+  }
+  assert.ok(list('name').every(x => typeof x === 'string' && x.trim()), 'Пустая подпись варианта')
+  if (button.action === 'nextmessage') {
+    assert.ok(typeof button.nextMessage === 'string' && button.nextMessage.trim(),
+      'Массив подписей и одна объектная цель не разворачиваются. Используйте nextdata или exitbtn с массивом целей')
+    assert.ok(list('nextMessage').every(x => (typeof x === 'string' && x.trim()) || (Number.isSafeInteger(x) && x > 0)),
+      'Пустая цель перехода')
+    if (button.data) list('data')
+  } else {
+    assert.equal(button.action, 'nextdata')
+    list('nextData')
+  }
+  return expectedCount
+}
+
+module.exports = { run, checkRouteTargets, checkTelegramCallbacks, checkButtonSet }

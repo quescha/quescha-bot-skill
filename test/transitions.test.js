@@ -2,6 +2,44 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+test('a dynamic keyboard requires matching arrays and cannot expand one object target', () => {
+  const { checkButtonSet } = require('../skills/quescha-bot/checks/dryrun')
+  const button = { action: 'nextmessage', nextMessage: '#{targets}', data: '#{keys}' }
+  for (const count of [0, 1, 8]) {
+    const ids = Array.from({ length: count }, (_, i) => 'item' + i)
+    const values = { name: JSON.stringify(ids), data: ids, nextMessage: ids }
+    assert.equal(checkButtonSet(button, values, count), count)
+    assert.throws(() => checkButtonSet({ ...button, nextMessage: { value: 'item' } }, values, count), /объектная цель/)
+    assert.throws(() => checkButtonSet(button, { ...values, data: [...ids, 'extra'] }, count), /data/)
+    assert.equal(checkButtonSet({ action: 'nextdata' }, { name: ids, nextData: ids }, count), count)
+  }
+})
+test('changing only the source identifier, revision or unit invalidates the evidence', async () => {
+  const { checkEvidence } = require('../skills/quescha-bot/checks/workflow-cases')
+  const input = { source: { lot: 'A', form: 'Ф-1', revision: 'И1', unit: 'months', qty: 36 } }
+  const spec = { input, expected: true, variants: [
+    { id: 'lot', path: 'source.lot', value: 'B', expected: false },
+    { id: 'form', path: 'source.form', value: 'Ф-10', expected: false },
+    { id: 'revision', path: 'source.revision', value: 'И10', expected: false },
+    { id: 'unit', path: 'source.unit', value: 'days', expected: false },
+    { id: 'qty', path: 'source.qty', value: 24, expected: false }
+  ] }
+  const exact = ({ source }) => Object.keys(input.source).every(key => source[key] === input.source[key])
+  assert.equal(await checkEvidence(spec, exact), 6)
+  await assert.rejects(checkEvidence(spec, ({ source }) => source.form.startsWith('Ф-1') && source.revision.includes('И1')), /revision/)
+  await assert.rejects(checkEvidence({ ...spec, variants: [{ ...spec.variants[0], value: 'A' }] }, exact), /не меняет факт/)
+  assert.equal(input.source.lot, 'A')
+})
+
+test('a local display name alone cannot serve as a Telegram or MAX first_name', () => {
+  const { checkSteps } = require('../skills/quescha-bot/checks/workflow-route')
+  const actor = { id: 21, имя: 'Олег' }
+  const check = () => checkSteps([{ key: 'start', actor }])
+  assert.throws(check, /first_name/)
+  actor.first_name = actor.имя
+  assert.doesNotThrow(check)
+  assert.doesNotThrow(() => checkSteps([{ key: 'start', actor: 21 }]))
+})
 test('Telegram callback limits count UTF-8, native wrapper and every substituted value', () => {
   const { checkTelegramCallbacks } = require('../skills/quescha-bot/checks/dryrun')
   const button = { action: 'nextmessage', nextMessage: { label: 'Go', value: 'cm000001' }, data: '#{key}я#{key}' }
@@ -92,4 +130,96 @@ test('check the actual event array before calling any model and match it to the 
   await rehearse(options)
   steps[1].actor = 2
   await assert.rejects(rehearse(options), /исходными steps/)
+})
+
+const { checkAttachments, checkDocument, checkAssignment } = require('../skills/quescha-bot/checks/workflow-source')
+test('an incoming file needs the right question and role before the plan is locked', () => {
+  const block = { role: 'Автор', incomingFile: 'proof', stage: 'attach' }
+  const proof = { role: block.role, ask: 'Пришлите документ.', source: 'Документ поставщика', example: 'Акт.pdf' }
+  const validate = inputs => checkAttachments([block, { role: 'Получатель' }], { inputs })
+  assert.throws(() => validate({}), /attach.*proof/)
+  assert.throws(() => validate({ proof: { ...proof, role: 'Получатель' } }), /роль/)
+  assert.throws(() => validate({ proof: { ...proof, ask: '' } }), /вопрос/)
+  assert.equal(validate({ proof }), 1)
+})
+
+test('a model match cannot override a conflicting lot, compound ID, unit or quantity', async () => {
+  const input = { source: { lot: 'A', model: 'Н-4', form: 'Ф-1', rev: 'И1', qty: 36, unit: 'мес', code: 'Г-99' } }
+  const spec = { input, expected: true, identifiers: ['source.form', 'source.rev'], refused: false,
+    variants: [['lot', 'B'], ['unit', 'дней'], ['qty', 24], ['qty', 48]].map(([k, value]) =>
+      ({ id: k + value, path: 'source.' + k, value, expected: false })) }
+  const exact = ({ source }) => Object.keys(input.source).every(k => source[k] === input.source[k])
+  assert.equal(await checkDocument(spec, exact), 11)
+  await assert.rejects(checkDocument(spec, x => x.source.model === 'Н-4'), /lotB/)
+  await assert.rejects(checkDocument(spec, x => exact(x) || x.source.rev === 'И1.10'), /rev\+\.10/)
+  await assert.rejects(checkDocument(spec, x => exact(x) || x.source.form === 'Ф-1-10'), /form\+-10/)
+  await assert.rejects(checkDocument(spec, x => exact(x) || x.source.qty >= 36), /qty48/)
+  await assert.rejects(checkDocument(spec, x => exact(x) || x.source.code === 'Г-99'), /qty24/)
+  await assert.rejects(checkDocument(spec, x => x.source.qty === 36), /unitдней/)
+})
+
+test('an earlier receipt grants no new delivery or reminder after revocation or reassignment', async () => {
+  const receipt = { lot: 'A', rev: 1, assignee: 'E', generation: 4, active: true }
+  const sent = { status: 'sent', recipients: ['E'], files: ['A.pdf'], writes: ['attempt'] }
+  const none = { status: null, recipients: [], files: [], writes: [] }
+  const spec = { input: { current: { ...receipt }, receipt }, expected: sent,
+    changes: Object.entries({ lot: 'B', rev: 2, assignee: 'F', generation: 5, active: false })
+      .map(([id, value]) => ({ id, path: 'current.' + id, value, expected: none })) }
+  const valid = ({ current, receipt }) => Object.keys(receipt).every(k => current[k] === receipt[k]) ? sent : none
+  assert.equal(await checkAssignment(spec, valid), 6)
+  await assert.rejects(checkAssignment(spec, x => x.current.assignee === 'E' ? sent : none), /generation/)
+  await assert.rejects(checkAssignment(spec, x => x.current.active ? valid(x) : { ...none, recipients: ['C'] }), /active/)
+  await assert.rejects(checkAssignment(spec, x => ({ ...valid(x), status: 'sent' })), /lot/)
+  await assert.rejects(checkAssignment(spec, x => ({ ...valid(x), writes: ['attempt'] })), /rev/)
+  await assert.rejects(checkAssignment({ ...spec, expected: { status: 'sent' } }, valid), /адресатов/)
+})
+
+test('a duplicate inventory entry cannot replace another item or validate corrupt history', async () => {
+  const { checkEvidence } = require('../skills/quescha-bot/checks/workflow-cases')
+  const spec = { input: { required: ['a', 'b'], received: ['a', 'b'] }, expected: true,
+    variants: ['required', 'received'].map(k => ({ id: k, path: k + '.1', value: 'a', expected: false })) }
+  const complete = ({ required, received }) => new Set(required).size === required.length &&
+    required.every(k => received.includes(k))
+  assert.equal(await checkEvidence(spec, complete), 3)
+  await assert.rejects(checkEvidence(spec, x => x.required.every(k => x.received.includes(k))), /required/)
+  await assert.rejects(checkEvidence(spec, x => x.required.length === x.received.length), /received/)
+})
+
+test('mutations inside a real scope keep the same company, model and neighbouring text', async () => {
+  const scope = 'ЗК-17 · Лот 1 · Насосы · Н-4 · И1'
+  const input = { scope }
+  const spec = { input, expected: true, refused: false,
+    identifiers: ['Лот 1', 'И1'].map(token => ({ path: 'scope', token })) }
+  const observed = []
+  assert.equal(await checkDocument(spec, x => { observed.push(x.scope); return x.scope === scope }), 7)
+  assert.ok(observed.includes('ЗК-17 · Лот 1.10 · Насосы · Н-4 · И1'))
+  assert.ok(observed.includes('ЗК-17 · Лот 1 · Насосы · Н-4 · И1-10'))
+  const weak = x => /Лот 1(?!\d)/u.test(x.scope) &&
+    [...x.scope.matchAll(/(И\d+)(?![\d-]|\.\d)/gu)].every(m => m[1] === 'И1')
+  await assert.rejects(checkDocument(spec, weak), e =>
+    e.message.includes('Лот 1+.10') && e.message.includes('И1+-10'))
+  await assert.rejects(checkDocument({ ...spec, input: { scope: scope + ' И1' } }, weak), /точное вхождение/)
+  assert.equal(input.scope, scope)
+})
+
+test('the original clause must reach both the preview and the saved row', async () => {
+  const { checkDecisions } = require('../skills/quescha-bot/checks/workflow-cases')
+  const rows = [{ id: 'single', input: ['5.1'], expected: { preview: '5.1', saved: '5.1' } },
+    { id: 'ambiguous', input: ['5.1', '5.2'], expected: { choose: true, saved: null } }]
+  const select = ids => ids.length === 1 ? { preview: ids[0], saved: ids[0] } : { choose: true, saved: null }
+  assert.equal(await checkDecisions(rows, select), 2)
+  await assert.rejects(checkDecisions(rows, ids => ({ ...select(ids), saved: 'стр. 1' })), /single/)
+  await assert.rejects(checkDecisions(rows, ids => select(ids.slice(0, 1))), /ambiguous/)
+})
+
+test('a blocked operation alone does not demonstrate the owner saw the setting error', async () => {
+  const { checkDecisions } = require('../skills/quescha-bot/checks/workflow-cases')
+  const rows = ['-1', '1.5', '', 'abc', '0'].map((input, i) => ({ id: 'case' + i, input,
+    expected: { blocked: i !== 4, ownerExample: i !== 4 ? '24' : null, employeeExample: null } }))
+  const inspect = value => /^\d+$/.test(value)
+    ? { blocked: false, ownerExample: null, employeeExample: null }
+    : { blocked: true, ownerExample: '24', employeeExample: null }
+  assert.equal(await checkDecisions(rows, inspect), 5)
+  await assert.rejects(checkDecisions(rows, v => ({ ...inspect(v), ownerExample: null })), /case0/)
+  await assert.rejects(checkDecisions(rows, v => ({ ...inspect(v), employeeExample: '24' })), /case1/)
 })

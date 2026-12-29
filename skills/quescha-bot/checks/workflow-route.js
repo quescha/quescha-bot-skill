@@ -70,6 +70,9 @@ function checkSteps (steps, required = []) {
     const where = 'steps[' + i + '] ' + (step?.key || '')
     assert.ok(step && valid.test(step.key || '') && (label(step.actor?.id ?? step.actor) ||
       Number.isSafeInteger(step.actor?.id ?? step.actor)), where + ': нет key или actor')
+    if (step.actor && typeof step.actor === 'object' && (Object.hasOwn(step.actor, 'имя') || Object.hasOwn(step.actor, 'first_name'))) {
+      assert.ok(label(step.actor.first_name), where + ': у участника нужен first_name для Telegram и MAX')
+    }
     if (required.includes('event') || step.event !== undefined) {
       assert.ok(step.event && typeof step.event === 'object' && !Array.isArray(step.event), where + ': нет объекта event')
     }

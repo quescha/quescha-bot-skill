@@ -280,6 +280,31 @@ async function checkDecisions (cases, run) {
   return ids.size
 }
 
+// Keep the original task and replace exactly one fact in its evidence.
+// Derive negative inputs only. Expected decisions come from the author.
+async function checkEvidence ({ input, expected, variants }, run) {
+  assert.ok(Array.isArray(variants) && variants.length, 'Добавьте варианты подмены основания')
+  const cases = [{ id: 'original', input, expected }]
+  for (const item of variants) {
+    const changed = copy(input)
+    const keys = item.path?.split('.') || []
+    assert.ok(keys.length && keys.every(k => k && !['__proto__', 'prototype', 'constructor'].includes(k)),
+      'Укажите путь к факту ' + item.id)
+    const key = keys.pop()
+    let parent = changed
+    for (const part of keys) {
+      assert.ok(parent && typeof parent === 'object' && Object.hasOwn(parent, part), 'Нет поля ' + item.path)
+      parent = parent[part]
+    }
+    assert.ok(parent && typeof parent === 'object' && Object.hasOwn(parent, key), 'Нет поля ' + item.path)
+    assert.notDeepEqual(parent[key], item.value, 'Подмена не меняет факт ' + item.id)
+    assert.notDeepEqual(expected, item.expected, 'Подмена должна менять ожидаемое решение ' + item.id)
+    parent[key] = copy(item.value)
+    cases.push({ id: item.id, input: changed, expected: item.expected })
+  }
+  return checkDecisions(cases, run)
+}
+
 // Capture the old action before the update. Observations must describe the
 // same object, including its version. A new button cannot stand in for the old.
 async function staleAction ({ read, before, capture, change, after, replay, visible, expected }) {
@@ -328,4 +353,4 @@ async function aiTimeout ({ read, install, request, limitMs, delayMs, verify, dr
 }
 
 module.exports = { unchanged, denied, duplicate, quota, timer, documentDelivery, manualTrace, compareWork,
-  checkDecisions, checkReplay, manualSummary, staleAction, aiTimeout, checkMenus, movingClock, scenarioTime, timerStages, timerProtocol }
+  checkDecisions, checkEvidence, checkReplay, manualSummary, staleAction, aiTimeout, checkMenus, movingClock, scenarioTime, timerStages, timerProtocol }
