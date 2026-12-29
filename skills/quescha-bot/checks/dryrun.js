@@ -35,6 +35,7 @@ const WEBHOOKONLY = ['_clientid', '_messenger', '_channelid', '_request', '_requ
 function run (datapath, opts) {
   const o = opts || {}
   const bot = JSON.parse(fs.readFileSync(datapath, 'utf8'))
+  if (o.telegramCallbackBytes !== undefined) checkTelegramCallbacks(bot, o.telegramCallbackBytes)
   if (o.transitions !== undefined) require('./workflow-transitions').runTransitions(bot, o.transitions)
 
   // Что платёж вернёт в блок приёма: имена payloads и переменная суммы,
@@ -2068,6 +2069,7 @@ function run (datapath, opts) {
     return ''
   }
   const проверитьКнопку = (где, b) => {
+    if (o.telegramCallbackBytes !== undefined) return // exact declared bounds already checked
     const н = нажатие(b)
     if (!н) return
     const мерка = байт(н)
@@ -4055,4 +4057,48 @@ function checkRouteTargets (block, variable, targets) {
   }
 }
 
-module.exports = { run, checkRouteTargets }
+// Bounds are UTF-8 bytes after substitution. For a generated keyboard use
+// the longest single item, not the length of the JSON array.
+function checkTelegramCallbacks (bot, limits) {
+  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) throw Error('telegramCallbackBytes: задайте размеры подстановок')
+  let checked = 0, maxBytes = 0
+  const errors = []
+  function bytes (value) {
+    let extra = 0
+    const literal = String(value ?? '').replace(/#\{([^}]+)\}|\[([A-Za-z][\w.]*)\]/g, (token, name, sys) => {
+      const key = name || token
+      const n = Object.hasOwn(limits, key) ? limits[key] : undefined
+      if (!Number.isSafeInteger(n) || n < 1) throw Error('telegramCallbackBytes: нет верхней границы для ' + token)
+      extra += n
+      return ''
+    })
+    return Buffer.byteLength(literal, 'utf8') + extra
+  }
+  function inspect (where, b) {
+    let size
+    if (b.action === 'nextdata') {
+      size = b.nextData ? bytes('nd+|++|+') + bytes(b.nextData) : 3
+    } else if (b.action === 'nextmessage') {
+      const target = b.nextMessage
+      if (target && typeof target === 'object') size = bytes('nm+|++|+') + bytes(target.value)
+      else size = target ? bytes('nmn+||+') + bytes(target) : 3
+      if (b.data) size += bytes('da+||+') + bytes(b.data)
+    } else return
+    checked++
+    maxBytes = Math.max(maxBytes, size)
+    if (size > 64) errors.push(where + ' / ' + b.name + ': ' + size + ' байт')
+  }
+  for (const m of bot.messages || []) for (const block of JSON.parse(m.message)) {
+    for (const btn of block.btn || []) inspect(block.name || block.id, btn)
+  }
+  for (const e of bot.external || []) for (const action of JSON.parse(e.actions)) {
+    for (const c of action.conditions || []) for (const key of ['exitbtn', 'sendtobtn', 'notifybtn']) {
+      for (const btn of c[key] || []) inspect(e.name, btn)
+    }
+    for (const op of action.operations || []) for (const btn of op.oplistsavesendbtn || []) inspect(e.name, btn)
+  }
+  if (errors.length) throw Error('Telegram callback_data > 64 байт (' + errors.length + '): ' + errors.slice(0, 8).join(', '))
+  return { checked, maxBytes }
+}
+
+module.exports = { run, checkRouteTargets, checkTelegramCallbacks }

@@ -2,6 +2,21 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+test('Telegram callback limits count UTF-8, native wrapper and every substituted value', () => {
+  const { checkTelegramCallbacks } = require('../skills/quescha-bot/checks/dryrun')
+  const button = { action: 'nextmessage', nextMessage: { label: 'Go', value: 'cm000001' }, data: '#{key}я#{key}' }
+  const check = limits => checkTelegramCallbacks({ messages: [{ message: JSON.stringify([{ btn: [button] }]) }] }, limits)
+  assert.deepEqual(check({ key: 20 }), { checked: 1, maxBytes: 64 })
+  assert.throws(() => check({}), /key/)
+  button.data += '!'
+  assert.throws(() => check({ key: 20 }), /65 байт/)
+  button.nextMessage = 'cm000001'
+  assert.equal(check({ key: 20 }).maxBytes, 64)
+  const bulk = { action: 'nextdata', nextData: '#{choices}' }
+  const bot = { external: [{ actions: JSON.stringify([{ conditions: [{ sendtobtn: [bulk] }] }]) }] }
+  assert.equal(checkTelegramCallbacks(bot, { choices: 56 }).maxBytes, 64)
+  assert.throws(() => checkTelegramCallbacks(bot, { choices: 57 }), /65 байт/)
+})
 test('literal routes require a unique link to the expected block after a write', () => {
   const { checkRouteTargets } = require('../skills/quescha-bot/checks/dryrun')
   const ok = { cond: '#{route} = saved', nextmessage: { value: 'inbox' } }
