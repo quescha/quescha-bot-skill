@@ -1675,6 +1675,9 @@ function run (datapath, opts) {
   // Показываем кандидатов для проверки без ложной ошибки приёмки.
   const silentInput = checkSilentInput(Object.values(allBlocks).map(x => x.block), bot.external || [])
   if (silentInput.length) console.log('CHECK_SILENT_INPUT', JSON.stringify(silentInput))
+  const nativeText = nativeTextReview(bot)
+  if (nativeText.length) console.log('CHECK_NATIVE_TEXT', JSON.stringify(nativeText),
+    'Проверьте до стенда, где владелец меняет обычные тексты. Отдельно отметьте служебные экраны и расчёты.')
 
   // ── 8а. Двойной вызов сценария ───────────────────────────────────────────
   head('8а. ВЫЗОВЫ СЦЕНАРИЕВ: один и тот же не выполняется дважды')
@@ -4045,7 +4048,8 @@ function run (datapath, opts) {
   console.log(errors === 0
     ? 'ПРОГОН ПРОЙДЕН. Ошибок нет' + (warns ? ', замечаний: ' + warns : '')
     : 'ОШИБОК: ' + errors + ', замечаний: ' + warns)
-  return { errors: errors, warns: warns, ...(silentInput.length ? { silentInput } : {}) }
+  return { errors: errors, warns: warns, ...(silentInput.length ? { silentInput } : {}),
+    ...(nativeText.length ? { nativeText } : {}) }
 }
 
 // For generated dispatchers with literal route values. Call before packaging
@@ -4185,4 +4189,56 @@ function unsupportedNames (scenarios) {
   return names
 }
 
-module.exports = { run, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }
+function nativeTextReview (bot) {
+  // This is a shortlist for review, not proof that the copy is editable.
+  const screens = new Map()
+  const words = text => typeof text === 'string' &&
+    /[\p{L}]{2}/u.test(text.replace(/#\{[^}]*\}|\[[^\]]+\]/g, ''))
+  for (const sc of bot.external || []) {
+    let actions
+    try { actions = JSON.parse(sc.actions) } catch { continue }
+    if (!Array.isArray(actions)) continue
+    const fields = new Set()
+    const outputs = new Set()
+    let direct = false
+    let script = ''
+    for (const a of actions) {
+      const js = typeof a?.jscode === 'string' ? a.jscode : a?.jscode?.data
+      if (typeof js === 'string' && js.trim()) script += '\n' + js
+      for (const c of Array.isArray(a?.conditions) ? a.conditions : []) {
+        if (!c?.exit || typeof c.exitmes !== 'string') continue
+        if (words(c.exitmes)) direct = true
+        for (const m of c.exitmes.matchAll(/#\{([^}]+)\}/g)) outputs.add(m[1])
+      }
+      for (const op of Array.isArray(a?.operations) ? a.operations : []) {
+        if (op?.type !== 'vars') continue
+        for (const v of Array.isArray(op.varsave) ? op.varsave : []) {
+          if (v?.varname && v.target?.value === 'var' && words(v.value)) fields.add(v.varname)
+        }
+      }
+    }
+    if (direct || !script.trim()) continue
+    // A fallback assignment to the generated output itself is not an editable input.
+    const properties = new Set(script.match(/\.[\p{L}\p{N}_$]+/gu) || [])
+    const uses = name => script.includes('"' + name + '"') || script.includes("'" + name + "'") || properties.has('.' + name)
+    screens.set(String(sc.id), { outputs, inputs: [...fields].filter(uses) })
+  }
+  const ids = []
+  for (const message of bot.messages || []) {
+    let blocks
+    try { blocks = JSON.parse(message.message) } catch { continue }
+    if (!Array.isArray(blocks)) continue
+    for (const block of blocks) {
+      if (block?.externalbefore?.value == null) continue
+      const sc = screens.get(String(block.externalbefore.value))
+      if (!sc || words(block.text)) continue
+      const targets = new Set([...String(block.text || '').matchAll(/#\{([^}]+)\}/g)].map(m => m[1]))
+      if (/\[(Actions|External)\]/.test(block.text)) for (const name of sc.outputs) targets.add(name)
+      if (!targets.size || sc.inputs.some(name => !targets.has(name))) continue
+      ids.push(block.id)
+    }
+  }
+  return ids
+}
+
+module.exports = { run, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }
