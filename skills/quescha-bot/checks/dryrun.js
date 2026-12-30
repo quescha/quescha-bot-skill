@@ -37,7 +37,10 @@ function run (datapath, opts) {
   const bot = JSON.parse(fs.readFileSync(datapath, 'utf8'))
   if (o.telegramCallbackBytes !== undefined) checkTelegramCallbacks(bot, o.telegramCallbackBytes)
   if (o.transitions !== undefined) require('./workflow-transitions').runTransitions(bot, o.transitions)
-  if (o.ownerDesign?.blocks !== undefined) require('./workflow-source').checkAttachments(o.ownerDesign.blocks, o.human)
+  if (o.ownerDesign?.blocks !== undefined) {
+    require('./workflow-source').checkAttachments(o.ownerDesign.blocks, o.human)
+    require('./workflow-human').checkOwnerScreens(o.ownerDesign.blocks, o.human)
+  }
 
   // Что платёж вернёт в блок приёма: имена payloads и переменная суммы,
   // заданные при создании ссылки, — они путешествуют через платёжную систему
@@ -269,6 +272,7 @@ function run (datapath, opts) {
   // Кнопки сценариев тоже ведут на блоки, и это законный вход
   for (const e of bot.external) {
     for (const a of JSON.parse(e.actions)) {
+      for (const issue of actionOptionIssues(a)) err((e.name || e.id) + ': ' + issue)
       for (const c of a.conditions || []) {
         for (const key of ['exitbtn', 'sendtobtn', 'notifybtn', 'messengerbtn', 'doctobtn', 'docxtobtn']) {
           for (const t of c[key] || []) {
@@ -280,7 +284,12 @@ function run (datapath, opts) {
         // Блок, назначенный на будущее, — тоже вход, хоть кнопки на него
         // и нет: «Запустить блок», «Запустить напоминание» и «Уведомление»
         // приводят подписчика туда сами
-        for (const key of ['startmesnum', 'startmesnotifynum', 'backnotifynum']) {
+        const enabledTargets = []
+        if (c.exit && c.exittype === 'startmes') enabledTargets.push('startmesnum')
+        if (c.exit && c.startmesnotify && String(c.startmesnotifytimedata ?? '').trim()) enabledTargets.push('startmesnotifynum')
+        if (c.exit && c.exittype === 'back' && c.backnotify && c.backnotifycancel !== true &&
+            String(c.backnotifytimedata ?? '').trim()) enabledTargets.push('backnotifynum')
+        for (const key of enabledTargets) {
           const to = String(c[key] || '')
           if (to && allBlocks[to]) incoming[to] = (incoming[to] || 0) + 1
         }
@@ -3869,7 +3878,9 @@ function run (datapath, opts) {
     for (const a of JSON.parse(e.actions)) {
       for (const c of a.conditions || []) {
         if (c.exit && c.exittype === 'startmes' && c.startmesnum) приходятСоСтороны.add(String(c.startmesnum))
-        if (c.startmesnotify && c.startmesnotifynum) приходятСоСтороны.add(String(c.startmesnotifynum))
+        if (c.exit && c.startmesnotify && c.startmesnotifynum && String(c.startmesnotifytimedata ?? '').trim()) приходятСоСтороны.add(String(c.startmesnotifynum))
+        if (c.exit && c.exittype === 'back' && c.backnotify && c.backnotifycancel !== true && c.backnotifynum &&
+            String(c.backnotifytimedata ?? '').trim()) приходятСоСтороны.add(String(c.backnotifynum))
         for (const кн of (c.sendtobtn || []).concat(c.messengerbtn || [], c.exitbtn || [])) {
           const цель = кн.nextMessage && (кн.nextMessage.value || кн.nextMessage)
           if (цель) приходятСоСтороны.add(String(цель))
@@ -4206,20 +4217,58 @@ function checkStepBudget (families) {
   return { total, remaining: 3000 - total }
 }
 
-// Strict editor round trips require the keys which Save would otherwise add.
-// Presence only: enabled notifications retain their actual recipient and data.
+// Opt in only for a strict Save/restore rehearsal. The editor spreads existing
+// values over these defaults. Additional properties follow in their original order.
 function checkEditorDefaults (bot) {
   const assert = require('node:assert/strict')
-  const fields = ['messenger', 'messengerall', 'messengerbtn', 'messengerfileid', 'messengermedia', 'messengermes']
+  const blocks = ('id x y order text media btn number regex email phone regexval getdata getdataurl ' +
+    'messengercheck messenger messengermes messengerall messengerbtn messengermedia messengerfileid ' +
+    'externalbefore acceptpayment dontwaitanswer answervar waitinterval waitunit ticklim fileid wronganswer conditionlist').split(' ')
+  const conditions = ('nextmessage getdata getdataurl externalafter exitwait exitatonce webhookcheck webhook ' +
+    'emailcheck email messengercheck messenger addtagcheck addtag deltagcheck deltag tagdata cond ' +
+    'metrika metrikaid metrikaname metrikacounter').split(' ')
+  function check (item, fields, label) {
+    const missing = fields.filter(name => !Object.hasOwn(item, name))
+    assert.ok(!missing.length, label + ': редактор добавит поля ' + missing.join(', '))
+    const keys = Object.keys(item)
+    const first = fields.findIndex((name, i) => keys[i] !== name)
+    assert.ok(first < 0, label + ': после сохранения изменится порядок полей. Ожидалось ' +
+      fields[first] + ' на месте ' + keys[first])
+  }
   assert.ok(Array.isArray(bot.messages) && bot.messages.length, 'Нет сообщений')
   for (const message of bot.messages) {
-    const blocks = JSON.parse(message.message)
-    assert.ok(Array.isArray(blocks), 'Нужен массив блоков')
-    for (const block of blocks) {
-      const missing = fields.filter(name => !Object.hasOwn(block, name))
-      assert.ok(!missing.length, block.id + ': редактор добавит поля ' + missing.join(', '))
+    const items = JSON.parse(message.message)
+    assert.ok(Array.isArray(items), 'Нужен массив блоков')
+    for (const block of items) {
+      check(block, blocks, block.id)
+      assert.ok(!Object.hasOwn(block, 'contidionlist'), block.id + ': редактор удалит contidionlist')
+      assert.ok(Array.isArray(block.conditionlist) && block.conditionlist.length, block.id + ': редактор добавит условие')
+      block.conditionlist.forEach((c, i) => check(c, conditions, block.id + '/conditionlist/' + i))
     }
   }
+}
+
+function actionOptionIssues (action) {
+  const issues = []
+  const ai = action?.action?.value === 'chatgpt' && action.chatgpt
+  if (ai && ai.accountOnly !== undefined && typeof ai.accountOnly !== 'boolean') {
+    issues.push('accountOnly должен быть логическим значением')
+  }
+  if (ai?.accountOnly === true) {
+    if (!ai.typevar && ['Assistant', 'Ответ по файлу'].includes(ai.type?.value || ai.type)) {
+      issues.push('Этот тип запроса не поддерживает accountOnly. Выберите совместимый тип')
+    }
+    if (!String(ai.resultvar || '').trim()) issues.push('Укажите resultvar и обработайте отказ ИИ аккаунта')
+  }
+  for (const c of action?.conditions || []) {
+    if (c.backnotifycancel !== undefined && typeof c.backnotifycancel !== 'boolean') {
+      issues.push('backnotifycancel должен быть логическим значением')
+    }
+    if (c.backnotifycancel === true && (!c.exit || c.exittype !== 'back' || c.backnotify)) {
+      issues.push('Для backnotifycancel нужен включённый «Возврат» без одновременного backnotify')
+    }
+  }
+  return issues
 }
 
 function nativeTextReview (bot) {
@@ -4285,4 +4334,4 @@ function nativeTextReview (bot) {
   return ids
 }
 
-module.exports = { run, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }
+module.exports = { run, actionOptionIssues, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }

@@ -143,7 +143,10 @@ for a special format. After invalid input, explain the error first. Repeat the
 question and example for the same person in the last two nonempty lines after
 substitution. When selecting a record, verify the actual screen, source and
 current staff assignment. Show role-specific next steps. Only the owner sees
-builder instructions. Include a safe sample value in every global setting
+builder instructions. Show guests only their own identification details for
+the owner. Check access to each record in search and history, including when
+two staff members in one organization use the same document number.
+Include a safe sample value in every global setting
 note and for each settings list. Explain after installation how to obtain
 each role, who grants access where and where to enter an invitation if used.
 
@@ -3831,7 +3834,8 @@ qb.cfg.js("varstore['total'] = +varstore['price'] * 2")
 
 qb.cfg.ai({ question: "Answer the client: #{question}", answervar: "answer",
             type: "Response", model: "" })
-    the AI model. A KEY IS NOT MANDATORY: with an empty token the request goes through Grok
+Account AI only — qb.cfg.ai({type:"Completion", accountOnly:true, question:"#{request}", answervar:"answer", resultvar:"ok"}). The account provider, model and key require the account option to use this AI in bots. If unavailable or incompatible, result is "0", without using another provider or the Quescha balance. Assistant and «Ответ по файлу» return "0" in this mode. Only use the answer on "1", otherwise offer a manual path.
+Default mode (accountOnly disabled and no account override). With an empty token the request goes through Grok
     on the Quescha account and is paid from the client's balance (at least 5 ₽ is needed).
     The chosen provider is then not used at all: the engine replaces
     both the address and the model. So WITHOUT A KEY DO NOT GIVE name and model — they
@@ -5075,6 +5079,8 @@ Filled a field — set its checkbox. This is the most frequent silent breakdown.
                              after the appointment, "[AddMinutes(#{date_time}, -60)]" —
                              an hour before it.
 
+  Trace reachability from the calling block. Notifications and inactivity reminders need exit, their enabled flag, destination and time. backnotifycancel disables the backnotify edge specifically. A self-loop cannot establish initial reachability.
+
   backnotify: true           A NOTIFICATION. Set ONLY together
   backnotifynum: "id"        with exittype "back": the branch both answers the subscriber
   backnotifytimedata:        now and schedules a block for the future. Without this
@@ -5204,16 +5210,8 @@ the person has done the thing. It is built with one branch of the block's scenar
 exittype: "startmes", startmesnum = the ID OF THIS SAME block, startmestime: true,
 startmestimedata = "#{interval}".
 
-Cancelling a scheduled launch by scenario means is IMPOSSIBLE — there is no mark "remove
-the delayed launch". There are two ways:
-  • reschedule — set a delayed launch of a harmless block, it
-    overwrites the previous one. Crude, but without keys;
-  • call the constructor API with the "Data exchange" action:
-    POST https://api.quescha.com/api/message/next/clear, a JSON body
-    { "key": "#{api}", "clientid": "[ClientID]", "botid": "[BotID]" }.
-    The constructor removes the subscriber's delayed launch (nexttime: null).
-The ready bot "100 days of 100 push-ups" is built this way: the reminder runs
-in a round, and the "Turn off reminders" button calls this method.
+To cancel the current subscriber's pending block immediately, use done: {exit:true, exittype:"back", backnotifycancel:true, exitmes:"Booking cancelled"}. This also clears blocks scheduled via startmestime in the current channel. No API key is needed. Never combine with backnotify in one branch. An empty date does not cancel a launch. Recheck the record before sending because an already running block cannot be recalled.
+Existing integrations can still use the authenticated /api/message/next/clear. Inactivity reminders and broadcasts are separate.
 
 IT IS BETTER TO BUILD THE ROUND SO THAT IT GOES OUT BY ITSELF — then neither a key nor a method
 is needed, and the bot works right after installation. The trick: the scheduling is done not by the block

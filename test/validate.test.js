@@ -38,6 +38,28 @@ test('direct and delayed starts follow a reachable before/after scenario without
   }
 })
 
+test('only enabled, timed reminders on reachable calls add their own edges', () => {
+  for (const key of ['backnotify', 'startmesnotify']) {
+    const condition = { exittype: 'back', [key]: true, [key + 'num']: 'remind00', [key + 'timedata']: '60' }
+    const unreachable = (changes, opts = {}) => reminder({ condition: { ...condition, ...changes }, ...opts })
+      .issues.some(i => i.code === 'W_BLOCK_UNREACHABLE' && i.path === 'messages[0].remind00')
+    assert.equal(unreachable({}), false)
+    assert.equal(unreachable({ [key + 'num']: '5' }, { after: true }), false)
+    for (const change of [{ exit: false }, { [key]: false }, { [key + 'timedata']: '' }, { [key + 'num']: '#{dynamic}' }]) {
+      assert.equal(unreachable(change), true)
+    }
+    for (const opts of [{ detached: true, repeat: true }, { wrongId: true }, { orphan: true }]) {
+      assert.equal(unreachable({}, opts), true)
+    }
+    if (key === 'backnotify') {
+      assert.equal(unreachable({ backnotifycancel: true }), true)
+      assert.equal(unreachable({ exittype: 'startmes', startmesnum: '' }), true)
+    }
+    assert.ok(reminder({ condition: { ...condition, [key + 'num']: 'absent00' } }).issues.some(i =>
+      i.code === 'E_BLOCK_TARGET' && i.path.endsWith('.' + key + 'num')))
+  }
+})
+
 test('disabled, unused, unreachable, mismatched and self-referencing scenarios do not create entry points', () => {
   for (const opts of [{ condition: { exit: false } }, { condition: { exittype: 'back' } }, { wrongId: true },
     { detached: true }, { orphan: true }, { detached: true, repeat: true }]) {

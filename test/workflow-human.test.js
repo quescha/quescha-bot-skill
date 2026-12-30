@@ -112,3 +112,11 @@ test('После ошибки сохраняются вопрос и приме�
   assert.throws(() => h.inputPrompt({ ...field, example: '' }), /пример/)
   assert.equal(h.inputPrompt({ ask: 'Как вас зовут?' }), 'Как вас зовут?')
 })
+
+test('При проектировании настройка конструктора доступна только владельцу', () => {
+  const spec = { roles: [{ name: 'Гость' }, { name: 'Владелец', owner: true }] }
+  const draft = { name: 'identity', role: 'Гость', text: 'В конструкторе откройте список.' }
+  assert.throws(() => h.checkOwnerScreens([draft], spec), /identity.*владельцу/)
+  h.checkOwnerScreens([{ ...draft, role: 'Владелец' }], spec)
+  h.checkOwnerScreens([{ ...draft, text: 'Передайте владельцу данные подключения.' }], spec)
+})

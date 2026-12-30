@@ -248,4 +248,14 @@ function observer (spec) {
   }
 }
 
-module.exports = { design, inspect, inputPrompt, reviewPrompts, machine, input, route, coverage, coverageGaps, observer }
+// Same rule as the runtime observer. Check declared screens before building.
+function checkOwnerScreens (blocks, human) {
+  if (!Array.isArray(human?.roles)) return
+  for (const block of blocks) {
+    if (!block || typeof block.text !== 'string' || !setup.test(block.text)) continue
+    assert.ok(human.roles.some(r => r.owner === true && r.name === block.role),
+      (block.name || block.stage || 'Экран') + ': настройка конструктора доступна не владельцу. Перенесите её в инструкцию владельца')
+  }
+}
+
+module.exports = { design, inspect, checkOwnerScreens, inputPrompt, reviewPrompts, machine, input, route, coverage, coverageGaps, observer }

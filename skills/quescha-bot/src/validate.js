@@ -61,6 +61,18 @@ function validateExport (bot) {
         if (c.exittype === 'startmes' && c.startmesnum) {
           targets.push({ target: c.startmesnum, path: at + '.startmesnum' })
         }
+        // The return timer and the independent reminder may have their own
+        // destinations. A disabled setting left in the editor is not an edge.
+        const scheduled = key => {
+          const target = c[key + 'num']
+          const time = c[key + 'timedata']
+          if (c[key] && typeof target === 'string' && target.trim() &&
+              (typeof time === 'string' || typeof time === 'number') && String(time).trim()) {
+            targets.push({ target, path: at + '.' + key + 'num' })
+          }
+        }
+        if (c.exittype === 'back' && c.backnotifycancel !== true) scheduled('backnotify')
+        scheduled('startmesnotify')
         // Only the actual caller can expose a button. A JS dictionary of
         // every block in the bot is not proof that a dynamic edge exists.
         if (c.exittype !== 'back' || !Array.isArray(c.exitbtn)) continue
