@@ -52,7 +52,53 @@ function design (spec, roles, settings = []) {
   }
 }
 
+// Use the same editable ending on the initial screen and after invalid input.
+function inputPrompt (field, prefix = '', exampleLabel = 'Например') {
+  assert.ok(filled(field?.ask), 'Укажите вопрос для ввода')
+  if (field.format) assert.ok(filled(field.example), 'Укажите пример формата')
+  const text = [plain(prefix), field.ask, field.format && exampleLabel + ': ' + field.example]
+    .filter(Boolean).join('\n')
+  ask(field, text, 'inputPrompt')
+  return text
+}
+
+// Source-only diagnostic. Dynamic values can change the last two lines.
+// The observer must still verify the actual response to the same participant.
+function reviewPrompts (bot, spec) {
+  const formats = Object.entries(spec?.inputs || {}).filter(([, f]) => f?.format && filled(f.ask) && filled(f.example))
+  if (!formats.length) return []
+  const findings = new Set()
+  const review = (raw, id) => {
+    if (!filled(raw)) return
+    const text = raw.replace(/#\{[^}]+\}|\[(?:Actions|External)\]/g, '')
+    for (const [key, f] of formats) {
+      if (!text.includes(f.ask)) continue
+      const end = text.split('\n').map(plain).filter(Boolean).slice(-2)
+      if (!end.some(line => line.includes(f.ask)) || !end.some(line => line.includes(f.example))) {
+        findings.add(id + '/' + key)
+      }
+    }
+  }
+  for (const m of bot.messages || []) {
+    const blocks = typeof m.message === 'string' ? JSON.parse(m.message) : m.message
+    for (const block of blocks || []) review(block.text, 'block:' + block.id)
+  }
+  for (const sc of bot.external || []) {
+    const actions = typeof sc.actions === 'string' ? JSON.parse(sc.actions) : sc.actions
+    if (!Array.isArray(actions)) continue
+    actions.forEach((a, i) => {
+      if (Array.isArray(a?.conditions)) a.conditions.forEach((c, j) => {
+        if (c?.exit && c.exittype !== 'startmes') review(c.exitmes, 'return:' + sc.id + '/' + i + '/' + j)
+      })
+    })
+  }
+  return [...findings]
+}
+
 function inspect (bot, spec) {
+  const prompts = reviewPrompts(bot, spec)
+  if (prompts.length) console.log('CHECK_INPUT_PROMPT', JSON.stringify(prompts),
+    'Сверьте вопрос и пример в последних двух строках, включая ответ на ошибку. Для подстановок проверьте итоговый текст.')
   const issues = []
   for (const m of bot.messages || []) {
     const blocks = typeof m.message === 'string' ? JSON.parse(m.message) : m.message
@@ -202,4 +248,4 @@ function observer (spec) {
   }
 }
 
-module.exports = { design, inspect, machine, input, route, coverage, coverageGaps, observer }
+module.exports = { design, inspect, inputPrompt, reviewPrompts, machine, input, route, coverage, coverageGaps, observer }

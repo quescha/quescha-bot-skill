@@ -92,3 +92,23 @@ for (const ch of ['tg', 'max']) test('human: реальные формы соб�
   assert.throws(() => hook.after(ch, reply('Откройте конструктор')), /владельцу/)
   assert.throws(() => hook.finish(), /Скрытая/)
 })
+
+test('После ошибки сохраняются вопрос и пример в блоке и в Возврате', () => {
+  const field = { ask: 'Укажите страницу.', format: 'Страница', example: 'стр. 1' }
+  const spec = { inputs: { page: field } }
+  const ok = h.inputPrompt(field, 'Проверьте документ.')
+  assert.equal(ok, 'Проверьте документ.\nУкажите страницу.\nНапример: стр. 1')
+  const broken = 'Проверьте документ. Укажите страницу.\n#{detail}'
+  const bot = text => ({
+    messages: [{ message: JSON.stringify([{ id: 'start', text: ok }, { id: 'retry', text }]) }],
+    external: [{ id: 7, actions: JSON.stringify([{ conditions: [
+      { exit: true, exittype: 'back', exitmes: ok }, { exit: true, exittype: 'back', exitmes: text }
+    ] }]) }]
+  })
+  assert.deepEqual(h.reviewPrompts(bot(broken), spec), ['block:retry/page', 'return:7/0/1/page'])
+  assert.deepEqual(h.reviewPrompts(bot(ok), spec), [])
+  assert.deepEqual(h.reviewPrompts(bot(ok + '\n#{detail}'), spec), [])
+  assert.deepEqual(h.reviewPrompts(bot(ok + '\nЕщё одно действие'), spec), ['block:retry/page', 'return:7/0/1/page'])
+  assert.throws(() => h.inputPrompt({ ...field, example: '' }), /пример/)
+  assert.equal(h.inputPrompt({ ask: 'Как вас зовут?' }), 'Как вас зовут?')
+})

@@ -134,8 +134,15 @@ such as a serial number from a sticker. Use media reception for originals and
 media followed by extractdoc to populate a draft. Keep manual entry. Preview before committing, allow single
 field correction without losing other answers and allow cancellation.
 Reopen the saved card for repeat visits. Use brief lines and helpful emoji.
+Compare original identifiers by source. Preserve leading zeros. Do not silently
+merge lookalike letters across alphabets. Show the discrepancy to an authorized
+person before confirmation. For role assignment, show the owner the name,
+channel and scope of access instead of internal keys.
 End each waiting prompt with the requested action and show an example
-for a special format. Show role-specific next steps. Only the owner sees
+for a special format. After invalid input, explain the error first. Repeat the
+question and example for the same person in the last two nonempty lines after
+substitution. When selecting a record, verify the actual screen, source and
+current staff assignment. Show role-specific next steps. Only the owner sees
 builder instructions. Include a safe sample value in every global setting
 note and for each settings list. Explain after installation how to obtain
 each role, who grants access where and where to enter an invitation if used.
