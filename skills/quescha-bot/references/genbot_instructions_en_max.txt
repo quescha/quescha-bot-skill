@@ -49,6 +49,8 @@ FORMAT CONTRACT. Follow it word for word — otherwise the scenarios will not as
 
 4. The argument order of the main ones (lists, variables, code, AI model):
    qb.cfg.listRead(listid, save, where, opts)
+   Check the values passed from JS to native actions. In a date comparison put single quotes around both operands, for example '#{start}' < '#{end}'. List fields and DOCX placeholders evaluate the expression after substitution. For a validated YYYY-MM-DD string use '#{day}' including the single quotes in the editor, or value: "'#{day}'" in code. The field receives 2027-05-12. Without quotes it receives 2010. Double quotes in the field itself remain in the result. Alternatively use DD.MM.YYYY without quotes. Do not wrap individual ISO dates inside JSON arrays or apply this technique to arbitrary user input. Verify the actual stored row after reading and the rendered document text. Verify that a prompt waits for a user message. Avoid automatic continuation in the handler opening the input. Role-specific replies and buttons are valid in Return. For a nextmessage set, provide equal-length arrays for labels, targets and optional data. Separate buttons with scalar labels can share a fixed target.
+
    qb.cfg.listAdd(listid, fields, opts)
    qb.cfg.listEdit(listid, where, changes, opts)
    qb.cfg.listDelete(listid, where, opts)

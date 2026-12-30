@@ -2,6 +2,51 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+test('list writes and returned keyboards are checked on real transition outputs', () => {
+  const { nativeRisks, runTransitions } = require('../skills/quescha-bot/checks/workflow-transitions')
+  const list = { type: 'list', oplistaction: { value: 'addrow' }, oplistpoles: [{ pole: 'Срок', value: '#{date}' }] }
+  const btn = { name: '#{names}', action: 'nextmessage', data: '#{keys}', nextMessage: 'block001' }
+  const output = { operations: [list], conditions: [{ exit: true, exittype: 'back', exitbtn: [btn] }] }
+  const values = { names: '["A","B"]', keys: ['a', 'b'], targets: ['block001', 'block001'], date: '2027-05-19' }
+  assert.equal(nativeRisks([output], values).length, 2)
+  const action = { name: 'prepare', action: { value: 'jscode' },
+    jscode: { data: 'Object.assign(varstore,' + JSON.stringify(values) + ')' } }
+  const step = { action: 'prepare', scenario: 'pack', writes: {} }
+  const messages = []
+  runTransitions({ external: [{ name: 'pack', actions: JSON.stringify([action, output]) }] },
+    [{ name: 'safe', store: { revision: 1 }, watch: ['revision'], steps: [step, step] }], m => messages.push(m))
+  assert.equal(messages.length, 2)
+  assert.match(messages[0], /Срок/)
+  assert.match(messages[1], /nextMessage/)
+  btn.nextMessage = '#{targets}'
+  values.date = '19.05.2027'
+  assert.deepEqual(nativeRisks([output], values), [])
+  assert.deepEqual(nativeRisks([output], { ...values, date: '{"date":"2027-05-19"}' }), [])
+  assert.deepEqual(nativeRisks([output], { ...values, date: '2027-05-19T12:00:00' }), [])
+  assert.match(nativeRisks([output], { ...values, keys: ['a'] })[0], /data/)
+  assert.match(nativeRisks([{ operations: [{ varsave: [{ savetype: { value: 'addrow' },
+    poles: [{ pole: 'Срок', value: '2027-05-19' }] }] }] }])[0], /Срок/)
+  assert.equal(nativeRisks([{ operations: [{ ...list, oplistaction: { value: 'readrow' } }] }],
+    { date: '2027-05-19' }).length, 0)
+  const { checkButtonSet } = require('../skills/quescha-bot/checks/dryrun')
+  assert.throws(() => checkButtonSet({ ...btn, nextMessage: 'block001' },
+    { name: values.names, nextMessage: values.targets, data: values.keys }, 2), /фиксированная/)
+})
+
+test('return menus and conditional refusals remain distinct from automatic form questions', () => {
+  const { returnedQuestions } = require('../skills/quescha-bot/checks/dryrun')
+  const prompt = { id: 'form', text: '[Actions]', answervar: 'temp', externalbefore: { value: 2 },
+    conditionlist: [{ nextmessage: { value: 'save' } }] }
+  const c = { exit: true, exittype: 'back', exitmes: 'Укажите количество' }
+  const check = (changes, block = {}) => returnedQuestions([{ ...prompt, ...block }],
+    [{ id: 2, actions: JSON.stringify([{ conditions: [{ ...c, ...changes }] }]) }])
+  assert.deepEqual(check({}), ['form'])
+  assert.deepEqual(check({ cond: 'denied' }), [])
+  assert.deepEqual(check({ exitmes: 'Меню менеджера', exitbtn: [{ name: 'Очередь' }] }), [])
+  assert.deepEqual(check({}, { text: 'Укажите количество' }), [])
+  assert.deepEqual(check({}, { answervar: '' }), [])
+})
+
 test('a dynamic keyboard requires matching arrays and cannot expand one object target', () => {
   const { checkButtonSet } = require('../skills/quescha-bot/checks/dryrun')
   const button = { action: 'nextmessage', nextMessage: '#{targets}', data: '#{keys}' }
@@ -222,4 +267,23 @@ test('a blocked operation alone does not demonstrate the owner saw the setting e
   assert.equal(await checkDecisions(rows, inspect), 5)
   await assert.rejects(checkDecisions(rows, v => ({ ...inspect(v), ownerExample: null })), /case0/)
   await assert.rejects(checkDecisions(rows, v => ({ ...inspect(v), employeeExample: '24' })), /case1/)
+})
+
+test('совпадают правила для отдельной даты в списке, в метке документа и в строке цикла', () => {
+  const { nativeRisks } = require('../skills/quescha-bot/checks/workflow-transitions')
+  const variable = { type: { value: 'variable' }, name: 'day', value: '#{day}' }
+  const check = (value, day, type = variable.type) => nativeRisks([{ action: { value: 'createdoc' },
+    createdoc: [{ ...variable, type, value }] }], { day })
+  assert.match(check('#{day}', '2027-05-12')[0], /createdoc.day/)
+  assert.equal(check('2027-05-12', null, 'variable').length, 1)
+  assert.deepEqual(check("'#{day}'", '2027-05-12'), [])
+  assert.deepEqual(check('#{day}', '12.05.2027'), [])
+  assert.deepEqual(check('#{day}', '2027-05-12', 'cond'), [])
+  const cycle = { type: 'cycle', name: 'rows', vars: [variable] }
+  const rows = day => nativeRisks([{ action: { value: 'createdoc' }, createdoc: [cycle] }], { day })
+  assert.match(rows('2027-05-12')[0], /rows.day/)
+  assert.deepEqual(rows(['2027-05-12']), [])
+  assert.deepEqual(rows('["2027-05-12"]'), [])
+  assert.deepEqual(nativeRisks([{ operations: [{ type: 'list', oplistaction: { value: 'addrow' },
+    oplistpoles: [{ pole: 'day', value: "'#{day}'" }] }] }], { day: '2027-05-12' }), [])
 })

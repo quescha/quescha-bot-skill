@@ -95,6 +95,40 @@ function reviewPrompts (bot, spec) {
   return [...findings]
 }
 
+// Map explicit retry buttons back to the exact question in this archive.
+// Dynamic replies still require the runtime observer for the same actor.
+function reviewRetries (bot, spec) {
+  const targets = new Map(), findings = []
+  const inputs = Object.entries(spec?.inputs || {}).filter(([, field]) => filled(field?.ask))
+  if (!inputs.length) return findings
+  for (const m of bot.messages || []) {
+    const blocks = typeof m.message === 'string' ? JSON.parse(m.message) : m.message
+    for (const block of blocks || []) {
+      if (!block.answervar || block.dontwaitanswer || !filled(block.text)) continue
+      const matches = inputs.filter(([, f]) => block.text.includes(f.ask))
+      if (matches.length === 1) targets.set(String(block.id), matches[0])
+    }
+  }
+  if (!targets.size) return findings
+  for (const sc of bot.external || []) {
+    const actions = typeof sc.actions === 'string' ? JSON.parse(sc.actions) : sc.actions
+    for (const a of actions || []) for (const c of a.conditions || []) {
+      if (!c.exit || c.exittype !== 'back' || !Array.isArray(c.exitbtn)) continue
+      for (const btn of c.exitbtn) {
+        if (btn.action !== 'nextmessage' || !/повтор|ещ[её] раз|retry|try again/i.test(btn.name)) continue
+        const pair = targets.get(String(btn.nextMessage?.value ?? btn.nextMessage))
+        if (!pair) continue
+        const [field, specField] = pair
+        try { ask(specField, c.exitmes, field) } catch (e) {
+          if (e.code !== 'ERR_ASSERTION') throw e
+          findings.push({ scenario: sc.id, field, reason: e.message })
+        }
+      }
+    }
+  }
+  return findings
+}
+
 function inspect (bot, spec) {
   const prompts = reviewPrompts(bot, spec)
   if (prompts.length) console.log('CHECK_INPUT_PROMPT', JSON.stringify(prompts),
@@ -258,4 +292,4 @@ function checkOwnerScreens (blocks, human) {
   }
 }
 
-module.exports = { design, inspect, checkOwnerScreens, inputPrompt, reviewPrompts, machine, input, route, coverage, coverageGaps, observer }
+module.exports = { design, inspect, checkOwnerScreens, inputPrompt, reviewPrompts, reviewRetries, machine, input, route, coverage, coverageGaps, observer }

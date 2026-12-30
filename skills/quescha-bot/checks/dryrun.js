@@ -36,7 +36,9 @@ function run (datapath, opts) {
   const o = opts || {}
   const bot = JSON.parse(fs.readFileSync(datapath, 'utf8'))
   if (o.telegramCallbackBytes !== undefined) checkTelegramCallbacks(bot, o.telegramCallbackBytes)
-  if (o.transitions !== undefined) require('./workflow-transitions').runTransitions(bot, o.transitions)
+  const transitions = require('./workflow-transitions')
+  const nativeWarnings = new Set()
+  if (o.transitions !== undefined) transitions.runTransitions(bot, o.transitions, msg => nativeWarnings.add(msg))
   if (o.ownerDesign?.blocks !== undefined) {
     require('./workflow-source').checkAttachments(o.ownerDesign.blocks, o.human)
     require('./workflow-human').checkOwnerScreens(o.ownerDesign.blocks, o.human)
@@ -1684,6 +1686,14 @@ function run (datapath, opts) {
   // Показываем кандидатов для проверки без ложной ошибки приёмки.
   const silentInput = checkSilentInput(Object.values(allBlocks).map(x => x.block), bot.external || [])
   if (silentInput.length) console.log('CHECK_SILENT_INPUT', JSON.stringify(silentInput))
+  const skipped = silentInput.filter(x => Number(allBlocks[x.id].block.order) !== 0)
+  if (skipped.length) warn('Автопереход может пропустить ввод. Проверьте dontwaitanswer у обработчиков перед вопросами: ' + skipped.map(x => x.id).join(', '))
+  const questions = returnedQuestions(Object.values(allBlocks).map(x => x.block), bot.external || [])
+  if (questions.length) warn('Безусловный Возврат задаёт вопрос в поле ввода. Проверьте ожидание сообщения до следующего шага: ' + questions.join(', '))
+  for (const sc of bot.external || []) {
+    for (const issue of transitions.nativeRisks(JSON.parse(sc.actions))) nativeWarnings.add(sc.name + ': ' + issue)
+  }
+  for (const msg of nativeWarnings) warn(msg)
   const nativeText = nativeTextReview(bot)
   if (nativeText.length) console.log('CHECK_NATIVE_TEXT', JSON.stringify(nativeText),
     'Проверьте шаблоны ответов каждой роли. Расчёты и отдельные ролевые строки допустимы.')
@@ -4139,6 +4149,8 @@ function checkButtonSet (button, values, expectedCount) {
   if (button.action === 'nextmessage') {
     assert.ok(typeof button.nextMessage === 'string' && button.nextMessage.trim(),
       'Массив подписей и одна объектная цель не разворачиваются. Используйте nextdata или exitbtn с массивом целей')
+    assert.ok(/^#\{[^{}]+\}$/.test(button.nextMessage) || button.nextMessage.trim().startsWith('['),
+      'У кнопки с массивом подписей одна фиксированная цель nextMessage')
     assert.ok(list('nextMessage').every(x => (typeof x === 'string' && x.trim()) || (Number.isSafeInteger(x) && x > 0)),
       'Пустая цель перехода')
     if (button.data) list('data')
@@ -4147,6 +4159,24 @@ function checkButtonSet (button, values, expectedCount) {
     list('nextData')
   }
   return expectedCount
+}
+
+// A normal role menu or conditional refusal can use Return. Flag only an
+// unconditional prompt replacing the entire text of an actual input block.
+function returnedQuestions (blocks, scenarios) {
+  const prompts = new Set()
+  for (const sc of scenarios) {
+    let actions
+    try { actions = JSON.parse(sc.actions) } catch { continue }
+    if (!Array.isArray(actions)) continue
+    if (actions.some(a => (a.conditions || []).some(c => c.exit && c.exittype === 'back' &&
+      !c.cond?.length && /(?:введите|укажите|напишите|пришлите|отправьте|enter |type |send )/i.test(c.exitmes)))) {
+      prompts.add(String(sc.id))
+    }
+  }
+  return blocks.filter(m => m.answervar && !m.dontwaitanswer && m.externalbefore &&
+    /^\s*\[Actions\]\s*$/.test(m.text) && (m.conditionlist || []).some(c => c.nextmessage?.value) &&
+    prompts.has(String(m.externalbefore.value))).map(m => m.id)
 }
 
 // A silent callback can still consume the next answer via automatic continuation.
@@ -4334,4 +4364,4 @@ function nativeTextReview (bot) {
   return ids
 }
 
-module.exports = { run, actionOptionIssues, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }
+module.exports = { run, actionOptionIssues, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, returnedQuestions, unsupportedNames }

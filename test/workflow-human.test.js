@@ -120,3 +120,16 @@ test('При проектировании настройка конструкт�
   h.checkOwnerScreens([{ ...draft, role: 'Владелец' }], spec)
   h.checkOwnerScreens([{ ...draft, text: 'Передайте владельцу данные подключения.' }], spec)
 })
+
+test('явный повтор ввода ведёт к вопросу и примеру той же роли', () => {
+  const field = { ask: 'Сколько стоит штука?', format: 'price', example: '91,00' }
+  const spec = { inputs: { price: field } }
+  const prompt = { id: 'question', text: h.inputPrompt(field), answervar: 'temp' }
+  const check = (exitmes, target = prompt.id) => h.reviewRetries({ messages: [{ message: [prompt] }],
+    external: [{ id: 42, actions: [{ conditions: [{ exit: true, exittype: 'back', exitmes,
+      exitbtn: [{ name: 'Ввести ещё раз', action: 'nextmessage', nextMessage: target }] }] }] }] }, spec)
+  assert.equal(check('Повторите ввод')[0].field, 'price')
+  assert.match(check(field.ask)[0].reason, /пример/)
+  assert.deepEqual(check(h.inputPrompt(field, 'Повторите ввод')), [])
+  assert.deepEqual(check('Повторите ввод', 'unrelated'), [])
+})

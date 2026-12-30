@@ -89,7 +89,74 @@ function requiredCases (names, cases) {
   }
 }
 
-function runTransitions (bot, cases) {
+// Check the actual substitution boundary, without evaluating expressions or
+// assuming a conditional branch ran. The caller decides how to report risks.
+function nativeRisks (actions, store = {}, before = {}) {
+  const issues = new Set()
+  function resolve (field) {
+    const match = typeof field === 'string' && /^#\{([^{}]+)\}$/.exec(field)
+    if (!match) return { value: field, fresh: true }
+    const key = match[1]
+    return Object.hasOwn(store, key)
+      ? { value: store[key], fresh: !equal(store[key], before[key]) }
+      : { fresh: false }
+  }
+  // ExternalSubstitution evaluates an unquoted scalar after interpolation.
+  // An ISO date inside a JSON array, or a quoted operand, is not a subtraction.
+  function scalar (field, path) {
+    const { value, fresh } = resolve(field)
+    if (fresh && typeof value === 'string' && /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(value.trim())) {
+      issues.add("Поле «" + path + "»: дата ГГГГ-ММ-ДД вычисляется как вычитание. Для проверенной ISO-даты используйте одинарные кавычки вокруг подстановки '#{date}' или передайте ДД.ММ.ГГГГ без кавычек")
+    }
+  }
+  function columns (poles) {
+    for (const p of poles || []) scalar(p.value, p.pole)
+  }
+  function array (value) {
+    if (Array.isArray(value)) return value
+    if (typeof value !== 'string' || !value.trim().startsWith('[')) return null
+    try { const a = JSON.parse(value); return Array.isArray(a) ? a : null } catch { return null }
+  }
+  for (const a of actions) {
+    for (const op of a.operations || []) {
+      if (op.type === 'list' && op.oplistaction?.value === 'addrow') columns(op.oplistpoles)
+      for (const v of op.varsave || []) if (v.savetype?.value === 'addrow') columns(v.poles)
+    }
+    if (a.action?.value === 'createdoc' && Array.isArray(a.createdoc)) {
+      for (const slot of a.createdoc) {
+        const type = slot.type?.value ?? slot.type
+        const path = 'createdoc.' + slot.name
+        if (type === 'variable') scalar(slot.value, path)
+        if (type === 'cycle' && Array.isArray(slot.vars)) {
+          for (const v of slot.vars) scalar(v.value, path + '.' + v.name)
+        }
+        if (type === 'link') {
+          scalar(slot.linkname, path + '.linkname')
+          scalar(slot.url, path + '.url')
+        }
+      }
+    }
+    if (a.getdata?.addtolist?.value) columns(a.getdata.addtolistpoles)
+    for (const c of a.conditions || []) {
+      if (!c.exit || c.exittype !== 'back') continue
+      for (const btn of c.exitbtn || []) {
+        const name = resolve(btn.name)
+        const labels = array(name.value)
+        if (!name.fresh || !labels || !['nextmessage', 'nextdata'].includes(btn.action)) continue
+        const fields = btn.action === 'nextdata' ? ['nextData'] : ['nextMessage', ...(btn.data ? ['data'] : [])]
+        for (const k of fields) {
+          const target = resolve(btn[k])
+          if (target.value !== undefined && array(target.value)?.length !== labels.length) {
+            issues.add('Кнопка «' + btn.name + '»: для массива подписей нужен массив ' + k + ' той же длины. Для фиксированных целей используйте отдельные кнопки')
+          }
+        }
+      }
+    }
+  }
+  return [...issues]
+}
+
+function runTransitions (bot, cases, report) {
   assert.ok(Array.isArray(cases) && cases.length, 'transitions: задайте последовательности действий')
   const cache = new Map(), names = new Set()
   function script (step) {
@@ -98,13 +165,15 @@ function runTransitions (bot, cases) {
     if (cache.has(key)) return cache.get(key)
     const scenarios = bot.external.filter(e => e.name === step.scenario)
     assert.equal(scenarios.length, 1, 'Не найден единственный сценарий ' + step.scenario)
-    const actions = JSON.parse(scenarios[0].actions).filter(a => a.name === step.action)
+    const all = JSON.parse(scenarios[0].actions)
+    const actions = all.filter(a => a.name === step.action)
     assert.ok(actions.length === 1 && actions[0].action?.value === 'jscode', 'Не найдено единственное JS-действие ' + step.action)
     const code = actions[0].jscode?.data
     assert.ok(text(code) && !code.includes('#{'), 'Для последовательности используйте JS с varstore без подстановок #{…}')
     const js = new vm.Script('(function(varstore){\n' + code + '\n})(varstore)', { filename: 'compiled-action.js' })
-    cache.set(key, js)
-    return js
+    const entry = { js, tail: all.slice(all.indexOf(actions[0])) }
+    cache.set(key, entry)
+    return entry
   }
   return cases.map(test => {
     const { name, watch, steps } = test
@@ -129,10 +198,12 @@ function runTransitions (bot, cases) {
         // One clean JS context per action. Only varstore survives a transition.
         const context = vm.createContext(Object.create(null), { codeGeneration: { strings: false, wasm: false }, microtaskMode: 'afterEvaluate' })
         vm.runInContext('var varstore = JSON.parse(' + JSON.stringify(JSON.stringify(before)) + ')', context, { timeout: 1000 })
-        script(step).runInContext(context, { timeout: 1000 })
+        const { js, tail } = script(step)
+        js.runInContext(context, { timeout: 1000 })
         store = JSON.parse(vm.runInContext('JSON.stringify(varstore)', context, { timeout: 1000 }))
         assert.ok(object(store), 'Действие потеряло varstore')
         verify(before, store, watch, step.writes, step.expect ?? {})
+        if (report) for (const issue of nativeRisks(tail, store, before)) report(step.scenario + ': ' + issue)
       } catch (e) {
         throw Error(name + ', шаг ' + (i + 1) + ' (' + step?.action + '): ' + e.message)
       }
@@ -141,4 +212,4 @@ function runTransitions (bot, cases) {
   })
 }
 
-module.exports = { takeInput, requiredCases, runTransitions }
+module.exports = { takeInput, requiredCases, runTransitions, nativeRisks }
