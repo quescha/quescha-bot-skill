@@ -29,3 +29,24 @@ test('Text in a block, reply or separate field and a silent redirect', () => {
   assert.deepEqual(sample('#{result}', [['title', 'Заявка']], 'v.result = v.title'), [])
   assert.deepEqual(sample('[Actions]', [['Заголовок', 'Документы']], 'v.result = V["Заголовок"]', '#{result}'), [])
 })
+
+test('Each role is checked separately, including a return below a shared heading', () => {
+  const block = { id: 'role0001', text: '👋 Добрый день!\n[Actions]', externalbefore: { value: 7 } }
+  const actions = [{
+    operations: [{ type: 'vars', varsave: [{ target: { value: 'var' }, varname: 'title', value: 'Мои заявки' }] }],
+    jscode: { data: "v.first = v.title; v.second = 'Заявки команды. Выберите сотрудника.'; v.total = 5" },
+    conditions: ['Доступ закрыт', '#{first}', '#{second}'].map(exitmes => ({ exit: true, exittype: 'back', exitmes }))
+  }]
+  const review = () => nativeTextReview({
+    messages: [{ message: JSON.stringify([block]) }],
+    external: [{ id: 7, actions: JSON.stringify(actions) }]
+  })
+  assert.deepEqual(review(), ['role0001'])
+  block.text = '[Actions]'
+  assert.deepEqual(review(), ['role0001'])
+  actions[0].conditions[2].exitmes = 'Заявки команды (#{total}). Выберите сотрудника.'
+  assert.deepEqual(review(), [])
+  actions[0].conditions[1].exitmes = 'Мои заявки\n#{roleLine}'
+  block.text = '👋 Добрый день!\n[Actions]'
+  assert.deepEqual(review(), [])
+})

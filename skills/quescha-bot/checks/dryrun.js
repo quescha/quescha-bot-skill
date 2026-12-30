@@ -1677,7 +1677,7 @@ function run (datapath, opts) {
   if (silentInput.length) console.log('CHECK_SILENT_INPUT', JSON.stringify(silentInput))
   const nativeText = nativeTextReview(bot)
   if (nativeText.length) console.log('CHECK_NATIVE_TEXT', JSON.stringify(nativeText),
-    'Проверьте до стенда, где владелец меняет обычные тексты. Отдельно отметьте служебные экраны и расчёты.')
+    'Проверьте шаблоны ответов каждой роли. Расчёты и отдельные ролевые строки допустимы.')
 
   // ── 8а. Двойной вызов сценария ───────────────────────────────────────────
   head('8а. ВЫЗОВЫ СЦЕНАРИЕВ: один и тот же не выполняется дважды')
@@ -4189,6 +4189,39 @@ function unsupportedNames (scenarios) {
   return names
 }
 
+// Run on a representative family before generating every scenario.
+// Count compiler steps, not individual operations inside a single qb.step.
+function checkStepBudget (families) {
+  const assert = require('node:assert/strict')
+  assert.ok(Array.isArray(families) && families.length, 'Нужны группы сценариев')
+  const parts = families.map(({ name, count, steps }) => {
+    assert.ok(typeof name === 'string' && name.trim() && Number.isSafeInteger(count) && count > 0 &&
+      Number.isSafeInteger(steps) && steps >= 0, 'Для каждой группы укажите name, count, steps')
+    return { name, total: count * steps }
+  })
+  const total = parts.reduce((sum, part) => sum + part.total, 0)
+  const largest = parts.reduce((a, b) => a.total >= b.total ? a : b)
+  assert.ok(total <= 3000, 'Оценка ' + total + '/3000 шагов. Наибольшая группа «' + largest.name + '» — ' + largest.total +
+    '. Проверьте состав чтений и объедините независимые операции. Сохраните контроль прав и отдельные записи.')
+  return { total, remaining: 3000 - total }
+}
+
+// Strict editor round trips require the keys which Save would otherwise add.
+// Presence only: enabled notifications retain their actual recipient and data.
+function checkEditorDefaults (bot) {
+  const assert = require('node:assert/strict')
+  const fields = ['messenger', 'messengerall', 'messengerbtn', 'messengerfileid', 'messengermedia', 'messengermes']
+  assert.ok(Array.isArray(bot.messages) && bot.messages.length, 'Нет сообщений')
+  for (const message of bot.messages) {
+    const blocks = JSON.parse(message.message)
+    assert.ok(Array.isArray(blocks), 'Нужен массив блоков')
+    for (const block of blocks) {
+      const missing = fields.filter(name => !Object.hasOwn(block, name))
+      assert.ok(!missing.length, block.id + ': редактор добавит поля ' + missing.join(', '))
+    }
+  }
+}
+
 function nativeTextReview (bot) {
   // This is a shortlist for review, not proof that the copy is editable.
   const screens = new Map()
@@ -4199,16 +4232,15 @@ function nativeTextReview (bot) {
     try { actions = JSON.parse(sc.actions) } catch { continue }
     if (!Array.isArray(actions)) continue
     const fields = new Set()
-    const outputs = new Set()
-    let direct = false
+    const outputs = []
     let script = ''
     for (const a of actions) {
       const js = typeof a?.jscode === 'string' ? a.jscode : a?.jscode?.data
       if (typeof js === 'string' && js.trim()) script += '\n' + js
       for (const c of Array.isArray(a?.conditions) ? a.conditions : []) {
         if (!c?.exit || typeof c.exitmes !== 'string') continue
-        if (words(c.exitmes)) direct = true
-        for (const m of c.exitmes.matchAll(/#\{([^}]+)\}/g)) outputs.add(m[1])
+        // A literal in one role's response says nothing about the other branches.
+        if (!words(c.exitmes)) outputs.push(c.exitmes)
       }
       for (const op of Array.isArray(a?.operations) ? a.operations : []) {
         if (op?.type !== 'vars') continue
@@ -4217,11 +4249,25 @@ function nativeTextReview (bot) {
         }
       }
     }
-    if (direct || !script.trim()) continue
+    if (!script.trim()) continue
     // A fallback assignment to the generated output itself is not an editable input.
     const properties = new Set(script.match(/\.[\p{L}\p{N}_$]+/gu) || [])
     const uses = name => script.includes('"' + name + '"') || script.includes("'" + name + "'") || properties.has('.' + name)
-    screens.set(String(sc.id), { outputs, inputs: [...fields].filter(uses) })
+    const inputs = [...fields].filter(uses)
+    const writes = [...script.matchAll(/(?:\.([\p{L}\p{N}_$]+)|\[\s*["']([^"']+)["']\s*\])\s*=(?!=|>)([^;\n]*)/gu)]
+    const review = text => {
+      const targets = [...String(text || '').matchAll(/#\{([^}]+)\}/g)].map(m => m[1])
+      if (!targets.length) return false
+      if (!inputs.length) return true
+      // A field used in another branch cannot account for a generated answer here.
+      return targets.some(name => {
+        const assignments = writes.filter(m => (m[1] || m[2]) === name)
+        return !assignments.length || assignments.some(([, , , rhs]) =>
+          !inputs.some(input => input !== name && (rhs.includes('"' + input + '"') ||
+            rhs.includes("'" + input + "'") || (rhs.match(/\.[\p{L}\p{N}_$]+/gu) || []).includes('.' + input))))
+      })
+    }
+    screens.set(String(sc.id), { review, reviewReturn: outputs.some(review) })
   }
   const ids = []
   for (const message of bot.messages || []) {
@@ -4231,14 +4277,12 @@ function nativeTextReview (bot) {
     for (const block of blocks) {
       if (block?.externalbefore?.value == null) continue
       const sc = screens.get(String(block.externalbefore.value))
-      if (!sc || words(block.text)) continue
-      const targets = new Set([...String(block.text || '').matchAll(/#\{([^}]+)\}/g)].map(m => m[1]))
-      if (/\[(Actions|External)\]/.test(block.text)) for (const name of sc.outputs) targets.add(name)
-      if (!targets.size || sc.inputs.some(name => !targets.has(name))) continue
-      ids.push(block.id)
+      if (!sc) continue
+      const viaReturn = /\[(Actions|External)\]/.test(block.text) && sc.reviewReturn
+      if (viaReturn || (!words(block.text) && sc.review(block.text))) ids.push(block.id)
     }
   }
   return ids
 }
 
-module.exports = { run, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }
+module.exports = { run, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, unsupportedNames }

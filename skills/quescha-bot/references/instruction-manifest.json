@@ -2,12 +2,12 @@
   "source": "Quescha max generation instructions",
   "files": {
     "genbot_instructions_ru_max.txt": {
-      "bytes": 1099744,
-      "sha256": "2e71563432a123d3609860caae2bf9ae35fca5d81fa41031e97455f811860ffa"
+      "bytes": 1103236,
+      "sha256": "42aada8f929ceee0153a1a3b5fb054ce0c840a4cb905e9f9a0974aa4dd13b30b"
     },
     "genbot_instructions_en_max.txt": {
-      "bytes": 743355,
-      "sha256": "7eec5a897f6797b6ea575720aab8dc68eaf8b9cac5463aeba26b96130ed3b325"
+      "bytes": 745276,
+      "sha256": "9fe1e9eff6e02a0e466aded41d3807e049b4dfdbe77645e3ee10cc14a7d54ce2"
     }
   }
 }

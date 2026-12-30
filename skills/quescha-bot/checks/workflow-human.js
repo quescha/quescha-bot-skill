@@ -107,9 +107,12 @@ function route (spec, flow) {
     if (spec.correct && r.press === spec.correct && !r.negative) editing.add(id)
     if (r.field || (r.inputHash && !r.negative)) {
       const field = Object.hasOwn(spec.inputs, r.field) && spec.inputs[r.field]
-      assert.ok(field && r.inputHash && !r.press && !r.negative, r.key + ': свяжите ручной ввод с human.inputs через field')
+      assert.ok(field && r.inputHash && !r.press, r.key + ': свяжите ручной ввод с human.inputs через field')
       assert.equal(field.role, role, r.key + ': другая роль заполняет поле')
       ask(field, last.get(id), r.field)
+      // A full refusal has no model text. Keep the previous question only
+      // for a retry. The observer verifies the actual new prompt separately.
+      if (r.negative) continue
       const seen = entered.get(id) || new Map()
       if (editing.delete(id) && seen.has(r.field) && seen.get(r.field) !== r.inputHash && !field.lookup) corrected = true
       seen.set(r.field, r.inputHash)
@@ -126,15 +129,23 @@ function route (spec, flow) {
   return { buttons, fields, corrected }
 }
 
-function coverage (spec, routes) {
+function coverageGaps (spec, routes) {
+  const missing = []
   const buttons = routes.flatMap(r => r.buttons)
   const fields = new Set(routes.flatMap(r => r.fields))
   for (const r of spec.roles) {
-    if (!r.receiveOnly) assert.ok(buttons.some(([role, label]) => role === r.name && label === r.button),
-      r.name + ': не проверено нажатие «' + r.button + '»')
+    if (!r.receiveOnly && !buttons.some(([role, label]) => role === r.name && label === r.button)) {
+      missing.push(r.name + ': не проверено нажатие «' + r.button + '»')
+    }
   }
-  for (const field of Object.keys(spec.inputs)) assert.ok(fields.has(field), 'Не пройден ввод ' + field)
-  if (spec.correct) assert.ok(routes.some(r => r.corrected), 'Нужно нажать исправление и ввести другое значение ранее заполненного поля')
+  for (const field of Object.keys(spec.inputs)) if (!fields.has(field)) missing.push('Не пройден ввод ' + field)
+  if (spec.correct && !routes.some(r => r.corrected)) missing.push('Нужно нажать исправление и ввести другое значение ранее заполненного поля')
+  return missing
+}
+
+function coverage (spec, routes) {
+  const missing = coverageGaps(spec, routes)
+  assert.ok(!missing.length, missing.join('\n'))
 }
 
 // Used both before packaging and at the real incoming webhook, including ui.step.
@@ -169,12 +180,14 @@ function observer (spec) {
       const id = String(actor)
       assert.ok(row && String(row.actor) === id, 'Ввод вне маршрута участника')
       input(text, row)
-      if (row.negative) return
+      if (row.negative && !row.field) return
       const field = spec.inputs[row.field]
       assert.ok(field && field.role === roles.get(id), row.key + ': чужой ввод')
       ask(field, last.get(id), row.field)
     }),
     after: protect((channel, rows, row) => {
+      const retry = row?.negative && row.field
+      if (retry) last.delete(String(row.actor))
       for (const r of rows) {
         if (r.отказ || !['sendMessage', 'editMessageText', 'max:POST /messages', 'max:PUT /messages'].includes(r.метод)) continue
         const j = r.j || {}, id = String(channel === 'tg' ? j.chat_id : j.query?.user_id ?? j.query?.chat_id ?? (r.метод === 'max:PUT /messages' ? row?.actor : undefined))
@@ -183,9 +196,10 @@ function observer (spec) {
           'Инструкция по конструктору показана не владельцу')
         last.set(id, j.text)
       }
+      if (retry) ask(spec.inputs[retry], last.get(String(row.actor)), retry)
     }),
     finish () { assert.ok(!invalid, 'Скрытая ошибка маршрута пользователя') }
   }
 }
 
-module.exports = { design, inspect, machine, input, route, coverage, observer }
+module.exports = { design, inspect, machine, input, route, coverage, coverageGaps, observer }

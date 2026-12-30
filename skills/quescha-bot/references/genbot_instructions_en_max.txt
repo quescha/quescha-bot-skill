@@ -66,6 +66,7 @@ FORMAT CONTRACT. Follow it word for word — otherwise the scenarios will not as
 
 5. What is done where:
    a message to the subscriber   done: { exit: true, exitmes: "text", exitbtn: [buttons] }
+   Keep conditions, replies and buttons easy to edit. Use the actions above where they fit. A block with [Actions] can combine shared text with a before-send Return (exittype: "back", exitmes, exitbtn). Use JS for calculations or individual role-specific lines. Keep full screen templates out of JS.
    a jump to a block             done: { exit: true, exittype: "startmes", startmesnum: "block id" }
    a delayed launch              the same + startmestime: true, startmestimedata: "#{minutes}"
    a variable value              by the substitution #{name} right in the text and in fields
@@ -79,37 +80,30 @@ FORMAT CONTRACT. Follow it word for word — otherwise the scenarios will not as
    if (rows.length) / for (const r of rows) — there is no data, branching only by branches
    qb.listRead / qb.cfg.readlist / qb.msg / qb.client.id() — such functions do not exist at all
 
-A SAMPLE of a correct scenario — write exactly like this:
+A SAMPLE before-send scenario for a block with [Actions]. Choose actions to fit the task.
 
 await scenario('My payments', async (qb, ctx) => {
-  // 1) read the list: the fields go into array variables
+  // Define the button once at build time. It remains editable in both replies.
+  const add = { id: 0, name: '➕ Add', url: '', action: 'nextmessage',
+    nextMessage: 'pladd000', nextData: '', data: 'add', addtag: null, deltag: null, intentBtn: null }
   await qb.step('read', {
-    name: 'My payments',
+    name: 'Customer payments',
     config: qb.cfg.listRead(ctx.lists['Payments'],
-      { 'Number': 'pt_number', 'Title': 'pt_title', 'Sum': 'pt_sum' },
-      { pole: 'ClientID', cmp: '=', value: '[ClientID]', filtervar: 'pt_found' }),
-    next: 'text'
+      { 'Title': 'pt_title', 'Sum': 'pt_sum' },
+      { pole: 'ClientID', cmp: '=', value: '[ClientID]', filtervar: 'pt_found' },
+      { send: { mes: '#{pt_title} — #{pt_sum} ₽', len: 5 } }),
+    branches: [{ cond: '#{pt_found} = 0', next: 'empty' }],
+    next: 'after_list'
   })
-  // 2) all data parsing — in the "JS code" action: it has varstore
-  await qb.step('text', {
-    name: 'Build the list',
-    config: qb.cfg.js([
-      "var found = String(varstore['pt_found'] || '') === '1'",
-      "var titles = found ? [].concat(varstore['pt_title']) : []",
-      "varstore['sp_text'] = titles.length ? ('Your payments:\n' + titles.join('\n')) : 'No payments yet.'"
-    ].join('\n')),
-    next: 'show'
-  })
-  // 3) a message to the subscriber is the step EXIT, not a qb call
-  await qb.step('show', {
-    name: 'List',
+  await qb.step('empty', {
+    name: 'First payment',
     config: qb.cfg.ops(),
-    done: {
-      exit: true,
-      exitmes: '#{sp_text}',
-      exitbtn: [{ id: 0, name: '➕ Add', url: '', action: 'nextmessage',
-        nextMessage: 'pladd000', nextData: '', data: 'add', addtag: null, deltag: null, intentBtn: null }]
-    }
+    done: { exit: true, exittype: 'back', exitmes: 'No payments yet. Add your first payment.', exitbtn: [add] }
+  })
+  await qb.step('after_list', {
+    name: 'After the list',
+    config: qb.cfg.ops(),
+    done: { exit: true, exittype: 'back', exitmes: 'Add another payment?', exitbtn: [add] }
   })
 })
 
@@ -124,6 +118,10 @@ nothing and goes nowhere — it only records steps, and they will work
 later, at the client. So branching on data is set by
 branches: [{ cond: "#{pt_found} = 0", next: "empty" }], not by an if over list rows.
 === FORMAT CONTRACT END ===
+
+One compilation allows 3000 steps across all scenarios. Estimate the total by screen family before expanding them, including hidden handlers, access checks and timers. Group only independent operations into a single step. Keep dependent steps separate and in order. Preserve authorization checks and write confirmations.
+For an ordinary screen or a role menu, use the block itself or its before-send scenario with Return (exittype: "back"). Set the block text to [Actions]. In the appropriate branch set exit: true, put the text in exitmes and the buttons in exitbtn. Return fields are editable in the builder. Do not duplicate them in the block. Both keyboards are combined. Choose actions by role and recheck authorization and scope on every action, including stale clicks after role revocation.
+Group the parts the owner will edit together. Embed [Actions] in shared text or return different replies in full. Keep the condition, copy and buttons of each branch together. Give a distinct stage such as user input its own block. Consider listRead with send or listString for lists, branches for simple decisions and variables for settings. JS can express a calculation or a short role-specific line more clearly than many conditions. For example, keep “Amount due #{amount} ₽” in exitmes. Check each role separately. The owner should be able to edit an ordinary phrase and a button without touching code.
 
 DESIGN FROM THE USER'S VIEW. Walk through each role's first and repeat
 visit without the flow diagram. For every question identify where the
@@ -2346,6 +2344,7 @@ The message property of the messages array holds a message with buttons or a sce
     "messengerbtn": [], // the buttons of the message to the employee, arranged like the block's btn
     "messengermedia": [], // the attachments of the message to the employee, file names
     "messengerfileid": "" // the fileId of a file (photo, document, video…) for the message to the employee (Telegram/MAX)
+    // For new blocks include messenger, messengerall, messengerbtn, messengerfileid, messengermedia and messengermes even when messengercheck=false. Their initial values are null, false, [], "", [] and "" respectively. The editor adds omitted fields when saving. Preserve existing notification settings.
   },
   {
     "id": "0yj9iLem",

@@ -4,6 +4,14 @@
 const assert = require('node:assert/strict')
 const { checkSteps, rehearse } = require('./workflow-route')
 
+// Register the independent template before appending generated steps.
+function defineScreen (actions, key, screen) {
+  assert.ok(typeof key === 'string' && /^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/.test(key), 'Нужен ключ экрана')
+  if (Object.hasOwn(actions, key)) {
+    assert.deepEqual(actions[key], screen, key + ': другой эталон уже записан. Задайте отдельный ключ или используйте values')
+  } else actions[key] = structuredClone(screen)
+}
+
 function journey (steps) {
   const rows = structuredClone(steps)
   checkSteps(rows)
@@ -114,4 +122,4 @@ async function rehearseBatch (examples, create) {
   return flows
 }
 
-module.exports = { journey, rehearseBatch }
+module.exports = { journey, rehearseBatch, defineScreen }
