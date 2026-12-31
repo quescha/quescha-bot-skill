@@ -27,6 +27,63 @@ function expand (target, values = {}, where = '') {
   return { text: fill(target.text), buttons: target.buttons.map(fill) }
 }
 
+// A saved deadline can move relative to the model clock. Only predeclared
+// outputs may follow it. Neither the bot's rendered text nor a test-supplied
+// expected string can be used as a replacement.
+function deadlineValue (due, offset, { format = 'dateTime', round = 'floor' }) {
+  assert.ok(['floor', 'ceil', 'next'].includes(round))
+  const second = round === 'next' ? (Math.floor(due / 1000) + 1) * 1000 : Math[round](due / 1000) * 1000
+  const iso = new Date(second + offset * 60000).toISOString()
+  const day = iso.slice(0, 10).split('-').reverse().join('.')
+  const clock = iso.slice(11, 19)
+  assert.ok(['dateTime', 'date', 'time'].includes(format))
+  return format === 'date' ? day : format === 'time' ? clock : day + ' ' + clock
+}
+
+function validateDeadlines (route) {
+  const bound = new Set()
+  for (const [i, row] of route.entries()) {
+    if (!Object.hasOwn(row, 'deadline')) continue
+    const { nominalStart, durationMs, offsetMinutes, targets } = row.deadline
+    assert.ok([nominalStart, durationMs, offsetMinutes, nominalStart + durationMs].every(Number.isSafeInteger) &&
+      durationMs > 0 && Math.abs(offsetMinutes) <= 840 && Array.isArray(targets) && targets.length)
+    assert.equal(route.filter(r => r.key === row.key).length, 1, 'Нужен уникальный шаг подтверждения')
+    for (const target of targets) {
+      const matches = route.filter(r => r.key === target.key)
+      assert.ok(matches.length === 1 && route.indexOf(matches[0]) > i && !bound.has(target.key),
+        'Срок требует уникального последующего шага ' + target.key)
+      bound.add(target.key)
+      const expected = deadlineValue(nominalStart + durationMs, offsetMinutes, target)
+      const dest = matches[0]
+      if (target.input === true) {
+        assert.ok(!Object.hasOwn(target, 'field') && !dest.press)
+        assert.equal(dest.inputHash, digest(expected), 'Плановый ввод срока')
+      } else {
+        assert.ok(!Object.hasOwn(target, 'input') && label(target.field) && Object.hasOwn(dest.values || {}, target.field))
+        assert.equal(dest.values[target.field], expected, 'Плановый срок')
+      }
+    }
+  }
+}
+
+function withDeadline (flow, key, spec) {
+  assert.ok(!flow.variant, 'Объявите срок до объединения каналов')
+  assert.equal(compile(flow.actions, flow.route).digest, flow.routeDigest)
+  const copy = structuredClone(flow)
+  const row = copy.route.find(r => r.key === key)
+  assert.ok(row && !row.deadline, 'Нет шага или срок уже объявлен')
+  row.deadline = structuredClone(spec)
+  copy.routeDigest = compile(copy.actions, copy.route).digest
+  return copy
+}
+
+function elapsedDeadline ({ before, after, savedStart, savedDue, durationMs }) {
+  assert.ok([before, after, savedStart, savedDue, durationMs].every(Number.isSafeInteger) && durationMs > 0)
+  assert.ok(before <= savedStart && savedStart <= after, 'Начало вне интервала подтверждения')
+  assert.equal(savedDue - savedStart, durationMs, 'Неверная длительность')
+  return savedDue
+}
+
 function collector (actions) {
   const counts = Object.create(null), last = new Map(), route = []
   function add (row) {
@@ -48,6 +105,7 @@ function collector (actions) {
   }
   function finish () {
     assert.ok(route.length, 'Пустой маршрут модели')
+    validateDeadlines(route)
     return { counts: { ...counts }, steps: route.length, digest: digest({ route, screens: route.map(r => actions[r.key]) }) }
   }
   return { add, finish }
@@ -136,12 +194,31 @@ async function rehearse ({ actions, drive, model, cases, evaluate, human, steps,
 }
 
 function cursor (route) {
-  let index = 0, invalid = false
+  let index = 0, invalid = false, pending, current
+  const bindings = new Map()
   return {
-    current: () => route[index - 1],
+    current: () => current,
+    bindDeadline (key, evidence) {
+      try {
+        assert.ok(!invalid && pending && current.key === key, 'Нет ожидаемого подтверждения ' + key)
+        const { durationMs, offsetMinutes, targets } = pending
+        const { before, after, savedStart, savedDue } = evidence
+        const due = elapsedDeadline({ before, after, savedStart, savedDue, durationMs })
+        for (const t of targets) bindings.set(t.key, { target: t, value: deadlineValue(due, offsetMinutes, t) })
+        pending = null
+        return { key, before, after, savedStart, savedDue, durationMs }
+      } catch (e) { invalid = true; throw e }
+    },
     next (key, values, meta) {
       try {
-        const r = route[index++]
+        assert.ok(!pending, 'Сначала подтвердите фактический срок ' + current?.key)
+        let r = route[index++]
+        if (bindings.has(key) && r?.key === key) {
+          const { target, value } = bindings.get(key)
+          r = target.input ? { ...r, inputHash: digest(value) } : { ...r, values: { ...r.values, [target.field]: value } }
+        }
+        current = r
+        pending = r?.deadline
         const where = 'Шаг ' + index + ': ' + key
         assert.ok(!invalid && r && r.key === key, where + ', ожидался ' + r?.key)
         if (!meta) assert.ok(!r.inputHash && !r.press, where + ': используйте send или press')
@@ -162,7 +239,7 @@ function cursor (route) {
         return r.values
       } catch (e) { invalid = true; throw e }
     },
-    finish () { assert.ok(!invalid && index === route.length, 'Маршрут модели не пройден целиком: ' + index + '/' + route.length) }
+    finish () { assert.ok(!invalid && !pending && index === route.length, 'Маршрут модели не пройден целиком: ' + index + '/' + route.length) }
   }
 }
 
@@ -182,4 +259,4 @@ function independentGroups (items, groupOf, idOf) {
   return [...groups].map(([name, items]) => ({ name, items }))
 }
 
-module.exports = { rehearse, compile, cursor, expand, checkSteps, independentGroups }
+module.exports = { withDeadline, elapsedDeadline, rehearse, compile, cursor, expand, checkSteps, independentGroups }

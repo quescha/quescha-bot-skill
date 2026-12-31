@@ -1,7 +1,7 @@
 {
   "version": "0.4.0",
   "files": {
-    "SKILL.md": "8d5439e1422eb8e6e9c5b1567f0d0c97bbcd47b1e76492681f6ff1c45e6b012c",
+    "SKILL.md": "bca9e6419dc1d1c7ffe0505ccdbd95b72d5c994b2f7b7e05675ba884eaf6967c",
     "assets/examples/booking/README.md": "581e13c8ce4b6c27be115e637b68cc8ce303b27c811928d8a1c2f55f69599b11",
     "assets/examples/booking/bot.config.json": "6a723af0d1be8d8093af32d6cd960ccb2df58f47c23fb815461ddb8b9717d25f",
     "assets/examples/booking/bot.json": "da0a511c71ce0a5f18aed3cf340c11e9552914400aa3c5cf25333f54e2398f0f",
@@ -28,7 +28,7 @@
     "checks/workflow-coverage.js": "e8a1689e5730223a73f94ed400869652d976a22a9e80c1af33848903af7a30df",
     "checks/workflow-human.js": "0dae3bd6432c15ca6bbfbe6eebc0cf93687603257e73c59f329e989ced297a86",
     "checks/workflow-journey.js": "6928fddd329e1b0ca451633c16b8e409161ffff77985250b72ff0060cbed0ff2",
-    "checks/workflow-route.js": "8889e73f777c1b9082bcb32c43b8b42b935a791375db8bda2dbdef2a339ae61c",
+    "checks/workflow-route.js": "5ff4997af06cd05a05cb88e2172c9d25e72b3dc22252bd5e1b8ca1ce15ffc4c0",
     "checks/workflow-session.js": "29450e72de5dd3b11c0fc146d69dcce4bb51e0f08dce0c0960a365968407a639",
     "checks/workflow-smoke.js": "3df1eb4180b197d2bcd25268f718e35a38bd677b51a4565355e6dce3a9a52546",
     "checks/workflow-source.js": "e2f67ce532d7bea57e20dc0508628fef3b623528d78b76d836827cb522dc2dd8",
@@ -38,7 +38,7 @@
     "compiler/schema/condition.json": "b218016c869c918d64efe572028a6a18b3adf27b892ada24999a0b4659080be8",
     "compiler/schema/defaults.json": "2d3c5a7da687a18b02b4d054cecf0ced8bb0b7a4096aea149a99a6b50026a61c",
     "compiler/schema/enums.json": "4aee0ec6ba8cc79d4d847650a99d43e5770934ce00c97e7027000f774fb244eb",
-    "references/checks.md": "e0fa3be5156b869815cffd12e20d72688ff9b43e26e3aba1d390fabc9a4bfefd",
+    "references/checks.md": "53495cdc803555db934fb86552d3afca3692caf24450166224c4f9ca62248000",
     "references/coverage-example.json": "eed75c8c76a43dc209a76a915fa413523eb3a7603ef25ab3c52ebe6d15f69bca",
     "references/format.md": "6c8c83b5905e1a0ec8a9b1a1a956d9b4219ffb89e878dd5904c4498467c3322e",
     "references/genbot_instructions_en_max.txt": "18a37311a8b81465570d771b2432c3e6a5eccc0008ec71fc63ce44a7b7614b4a",
