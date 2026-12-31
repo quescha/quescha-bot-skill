@@ -186,11 +186,26 @@ function runTransitions (bot, cases, report) {
     assert.ok(new Set(watch).size === watch.length && !watch.some(k => watch.some(p => k.startsWith(p + '.'))),
       'Пути watch пересекаются')
     let store = structuredClone(test.store)
+    let previousInput
     for (let i = 0; i < steps.length; i++) {
       const step = steps[i]
       try {
-        const set = step.set ?? {}
-        assert.ok(object(set) && object(step.writes), 'Задайте writes явно, для показа экрана используйте {}')
+        const input = step.set ?? {}
+        assert.ok(object(input) && object(step.writes), 'Задайте writes явно, для показа экрана используйте {}')
+        const set = { ...input }
+        if (step.fromPrevious !== undefined) {
+          assert.ok(i > 0 && object(step.fromPrevious), 'fromPrevious требует предыдущий шаг')
+          for (const [target, source] of Object.entries(step.fromPrevious)) {
+            assert.ok(parts(target).length === 1 && !roots.has(target) && !Object.hasOwn(set, target), 'Запрещена подстановка в ' + target)
+            const array = Array.isArray(source)
+            if (array) assert.equal(source.length, 1)
+            const field = array ? source[0] : source
+            const value = get(store, field)
+            assert.ok(typeof value === 'string' && value.length > 0 && value !== get(previousInput, field),
+              'Нет нового строкового результата предыдущего шага: ' + field)
+            set[target] = array ? [value] : value
+          }
+        }
         for (const key of Object.keys(set)) {
           assert.ok(parts(key).length === 1 && !roots.has(key), 'Нельзя подставить проверяемое состояние через set: ' + key)
         }
@@ -203,6 +218,7 @@ function runTransitions (bot, cases, report) {
         store = JSON.parse(vm.runInContext('JSON.stringify(varstore)', context, { timeout: 1000 }))
         assert.ok(object(store), 'Действие потеряло varstore')
         verify(before, store, watch, step.writes, step.expect ?? {})
+        previousInput = before
         if (report) for (const issue of nativeRisks(tail, store, before)) report(step.scenario + ': ' + issue)
       } catch (e) {
         throw Error(name + ', шаг ' + (i + 1) + ' (' + step?.action + '): ' + e.message)

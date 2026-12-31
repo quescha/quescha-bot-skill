@@ -2326,24 +2326,14 @@ function run (datapath, opts) {
   // Движок перед вычислением заменяет & на && и | на ||. Поэтому написанное
   // сразу двойным превращается в четверное, выражение не разбирается,
   // и условие молча становится ложным — ветка не срабатывает никогда
-  const BADLOGIC = [
-    ['&&', 'двойной &&'],
-    ['||', 'двойной ||'],
-    [' И ', 'слово «И»'],
-    [' ИЛИ ', 'слово «ИЛИ»'],
-    [' AND ', 'слово AND'],
-    [' OR ', 'слово OR']
-  ]
+  const { unsupportedLogic } = require('./workflow-source')
   let condcount = 0
   const checkCond = (expr, where, мягко) => {
     const err = мягко ? warn : errRaw
     if (!expr) return
     condcount++
-    for (const [bad, what] of BADLOGIC) {
-      if (expr.indexOf(bad) > -1) {
-        err(where + ': в условии ' + what + ' — движок понимает только одиночные & и |, ' +
-          'иначе выражение не вычислится и ветка не сработает никогда: ' + expr)
-      }
+    for (const bad of unsupportedLogic(expr)) {
+      err(where + ': в условии ' + bad + ' — движок понимает только одиночные & и |: ' + expr)
     }
     const quotes = (expr.match(/'/g) || []).length
     if (quotes % 2 !== 0) err(where + ': в условии нечётное число кавычек: ' + expr)
@@ -2661,7 +2651,7 @@ function run (datapath, opts) {
       const a = acts[i]
       if (!a.action || a.action.value !== 'extractdoc') continue
       try {
-        require('./extractschema').checkStep(acts, i)
+        documentSchema().checkStep(acts, i)
       } catch (ex) { err('«' + e.name + '» / «' + a.name + '»: ' + ex.message) }
     }
     const reads = acts.some(a => liveText(a).indexOf('media_url') > -1)
@@ -4119,7 +4109,7 @@ function checkTelegramCallbacks (bot, limits) {
     } else return
     checked++
     maxBytes = Math.max(maxBytes, size)
-    if (size > 64) errors.push(where + ' / ' + b.name + ': ' + size + ' байт')
+    if (size > 64) errors.push(where + ' / ' + b.name + ': ' + size + ' байт, превышение ' + (size - 64))
   }
   for (const m of bot.messages || []) for (const block of JSON.parse(m.message)) {
     for (const btn of block.btn || []) inspect(block.name || block.id, btn)
@@ -4228,6 +4218,98 @@ function unsupportedNames (scenarios) {
         o.varsave.some(v => v?.value === '[FirstName]')))) names.push(s.name)
   }
   return names
+}
+
+function documentSchema () {
+  return require('./extractschema')
+}
+
+// One message at a time. Collect all independent generator errors before expansion.
+function checkGeneratorInputs ({
+  blockIds = [], documents = [], conditions = [], templateOutputs = [],
+  callbackButtons = [], telegramCallbackBytes = {}, callbackSamples = {}, recordButtons = []
+}) {
+  const { validBlockId, unsupportedLogic } = require('./workflow-source')
+  const issues = new Set(), seen = new Set()
+  for (const id of blockIds) {
+    if (!validBlockId(id)) issues.add('ID блока «' + id + '» — нужно 8 латинских букв или цифр')
+    else if (seen.has(id)) issues.add('Повтор ID блока ' + id)
+    seen.add(id)
+  }
+  // Only the files promised by createdoc, never input documents or chat text.
+  for (const format of templateOutputs) {
+    if (typeof format !== 'string' || !/^\.?(?:docx?|pdf)$/i.test(format.trim())) {
+      issues.add('createdoc: недоступный выходной формат «' + format + '». По шаблону доступны DOC, DOCX и PDF')
+    }
+  }
+  // Resolved record menus only. Compare against an independent expected selection
+  // and the complete lookup scope, including rows hidden by pagination.
+  for (const [i, sample] of recordButtons.entries()) {
+    const { rows, field = 'code', buttons, expectedCodes } = sample || {}
+    const where = 'recordButtons[' + i + ']: '
+    if (!Array.isArray(rows) || !rows.length || !Array.isArray(buttons) || !buttons.length ||
+        !Array.isArray(expectedCodes) || expectedCodes.length !== buttons.length) {
+      issues.add(where + 'нужны строки и ожидаемый код для каждой кнопки')
+      continue
+    }
+    const codes = new Set()
+    const valid = v => (typeof v === 'string' && v.length && v.trim() === v) || Number.isSafeInteger(v)
+    for (const row of rows) {
+      const key = row?.[field]
+      if (!valid(key)) issues.add(where + 'нет кода строки')
+      else if (codes.has(String(key))) issues.add(where + 'повтор кода в списке')
+      else codes.add(String(key))
+    }
+    for (const [j, btn] of buttons.entries()) {
+      const data = btn?.action === 'nextmessage' ? btn.data : btn?.action === 'nextdata' ? btn.nextData : null
+      if (!valid(data) || !data || !codes.has(String(data)) || String(data) !== String(expectedCodes[j])) {
+        issues.add(where + 'кнопка ' + (j + 1) + ' должна передавать только код выбранной строки')
+      }
+    }
+    try {
+      const message = JSON.stringify([{ name: 'Выбор записи', btn: buttons }])
+      checkTelegramCallbacks({ messages: [{ message }] }, {})
+    } catch (e) { issues.add(where + e.message) }
+  }
+  // Reuse the export calculation on one real button of each family.
+  if (callbackButtons.length) {
+    for (const [i, btn] of callbackButtons.entries()) {
+      if (!['nextmessage', 'nextdata'].includes(btn?.action)) issues.add('callbackButtons[' + i + ']: ожидается nextmessage или nextdata')
+    }
+    try {
+      const message = JSON.stringify([{ name: 'Шаблон', btn: callbackButtons }])
+      checkTelegramCallbacks({ messages: [{ message }] }, telegramCallbackBytes)
+    } catch (e) { issues.add(e.message) }
+  }
+  // Samples can disprove a limit. Never infer a safe upper bound from them.
+  for (const [key, sample] of Object.entries(callbackSamples)) {
+    const limit = Object.hasOwn(telegramCallbackBytes, key) ? telegramCallbackBytes[key] : undefined
+    const values = Array.isArray(sample) ? sample : [sample]
+    if (!Number.isSafeInteger(limit) || limit < 1 || !values.length) {
+      issues.add('callbackSamples: нужны граница и непустой набор для ' + key)
+      continue
+    }
+    for (const value of values) {
+      if (typeof value !== 'string' && !Number.isSafeInteger(value)) {
+        issues.add('callbackSamples: ожидается строка или целое число для ' + key)
+        continue
+      }
+      const actual = Buffer.byteLength(String(value), 'utf8')
+      if (actual > limit) issues.add('callbackSamples: ' + key + ' занимает ' + actual + ' байт при границе ' + limit)
+    }
+  }
+  for (const [i, cfg] of documents.entries()) {
+    const schema = documentSchema()
+    for (const field of (Array.isArray(cfg?.fields) ? cfg.fields : [])) {
+      if (!schema.keyOK(field?.key)) issues.add('extractdoc[' + i + ']: недопустимый или зарезервированный ключ «' + field?.key + '»')
+    }
+    try { schema.validate(cfg) } catch (e) { issues.add('extractdoc[' + i + ']: ' + e.message) }
+  }
+  for (const [i, expr] of conditions.entries()) {
+    const bad = unsupportedLogic(expr)
+    if (bad.length) issues.add('conditions[' + i + ']: ' + bad.join(', ') + ' — используйте одиночные & или |')
+  }
+  if (issues.size) throw Error([...issues].join('\n'))
 }
 
 // Run on a representative family before generating every scenario.
@@ -4364,4 +4446,4 @@ function nativeTextReview (bot) {
   return ids
 }
 
-module.exports = { run, actionOptionIssues, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, returnedQuestions, unsupportedNames }
+module.exports = { run, checkGeneratorInputs, actionOptionIssues, checkEditorDefaults, checkStepBudget, nativeTextReview, checkRouteTargets, checkTelegramCallbacks, checkButtonSet, checkSilentInput, returnedQuestions, unsupportedNames }

@@ -2,6 +2,13 @@
 
 const { ARRAY_FIELDS, EXPORT_FIELDS } = require('./constants')
 
+const { validBlockId, unsupportedLogic } = require('../checks/workflow-source')
+
+function conditionSyntax (expr, path, error) {
+  const bad = unsupportedLogic(expr)
+  if (bad.length) error('E_CONDITION_LOGIC', path, 'В нативном условии замените ' + bad.join(', ') + ' на одиночные & или |')
+}
+
 function validateExport (bot) {
   const issues = []
   const add = (severity, code, path, message) => issues.push({ severity, code, path, message })
@@ -56,8 +63,9 @@ function validateExport (bot) {
     for (const [j, action] of (actions || []).entries()) {
       if (!Array.isArray(action?.conditions)) continue
       for (const [k, c] of action.conditions.entries()) {
-        if (!c?.exit) continue
         const at = `${p}.actions[${j}].conditions[${k}]`
+        conditionSyntax(c?.cond, at + '.cond', error)
+        if (!c?.exit) continue
         if (c.exittype === 'startmes' && c.startmesnum) {
           targets.push({ target: c.startmesnum, path: at + '.startmesnum' })
         }
@@ -189,7 +197,7 @@ function validateBlocks (blocks, base, externalNames, referencedExternal, starts
   const positions = []
   for (const [i, block] of blocks.entries()) {
     const p = `${base}[${i}]`
-    if (!text(block.id) || !/^[A-Za-z0-9]{8}$/.test(block.id)) error('E_BLOCK_ID', `${p}.id`, 'ID блока — 8 латинских букв или цифр')
+    if (!validBlockId(block.id)) error('E_BLOCK_ID', `${p}.id`, 'ID блока — 8 латинских букв или цифр')
     else if (byId.has(block.id)) error('E_BLOCK_DUPLICATE', `${p}.id`, `Повторяется ID «${block.id}»`)
     else byId.set(block.id, block)
     if (!text(block.name)) error('E_BLOCK_NAME', `${p}.name`, 'У блока должно быть название')
@@ -246,6 +254,7 @@ function validateBlocks (blocks, base, externalNames, referencedExternal, starts
   for (const [i, block] of blocks.entries()) {
     const p = `${base}[${i}]`
     for (const [j, condition] of (block.conditionlist || []).entries()) {
+      conditionSyntax(condition.cond, p + '.conditionlist[' + j + '].cond', error)
       link(block.id, condition.nextmessage, `${p}.conditionlist[${j}].nextmessage`, 'block')
       scenarioRef(condition.externalafter, `${p}.conditionlist[${j}].externalafter`, externalNames, referencedExternal, error)
       scenarioEdges(block.id, condition.externalafter)

@@ -3,6 +3,17 @@
 // Design and source rehearsal only. Never change the native job or its evidence.
 const assert = require('node:assert/strict')
 
+function validBlockId (id) {
+  return typeof id === 'string' && /^[A-Za-z0-9]{8}$/.test(id)
+}
+
+// Native conditions only. Text inside a quoted operand or placeholder is data.
+function unsupportedLogic (expr) {
+  if (typeof expr !== 'string') return []
+  const bare = expr.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|#\{[^{}]*\}/g, 'x')
+  return [...new Set(bare.match(/&&|\|\||(?<=[\s)])(?:AND|OR|И|ИЛИ)(?=[\s(])/giu) || [])]
+}
+
 // Each declared incoming attachment must have its own real question and source.
 // Outgoing files and old plans with no declared attachments are unaffected.
 function checkAttachments (blocks, human) {
@@ -66,4 +77,4 @@ async function checkAssignment ({ input, expected, changes }, observe) {
   return require('./workflow-cases').checkEvidence({ input, expected, variants: changes }, observe)
 }
 
-module.exports = { checkAttachments, checkDocument, checkAssignment }
+module.exports = { checkAttachments, checkDocument, checkAssignment, validBlockId, unsupportedLogic }

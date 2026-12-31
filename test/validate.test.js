@@ -9,6 +9,96 @@ const { validateExport } = require('../skills/quescha-bot/src/validate')
 const starter = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../skills/quescha-bot/assets/starter/bot.json'), 'utf8'))
 const codes = result => result.issues.filter(x => x.severity === 'error').map(x => x.code)
 
+test('resolved record menus send only a unique list code and preserve selection after sorting', () => {
+  const { checkGeneratorInputs } = require('../skills/quescha-bot/checks/dryrun')
+  const rows = [{ key: 'A17', sum: 800 }, { key: 'B02', sum: 2100 }]
+  const buttons = [{ action: 'nextmessage', nextMessage: 'step0001', data: 'B02' },
+    { action: 'nextdata', nextData: 'A17' }]
+  const sample = { field: 'key', rows, buttons, expectedCodes: ['B02', 'A17'] }
+  const check = changes => checkGeneratorInputs({ recordButtons: [{ ...sample, ...changes }] })
+  assert.doesNotThrow(() => check({ rows: [...rows].reverse() }))
+  assert.throws(() => check({ rows: [...rows, { key: 'B02' }] }), /повтор кода/)
+  assert.throws(() => check({ rows: [rows[0]] }), /только код/)
+  assert.throws(() => check({ rows: [...rows, {}] }), /нет кода/)
+  assert.throws(() => check({ buttons: [...buttons].reverse() }), /только код/)
+  for (const data of ['2', 'edit~B02', 'B02|2100', '', 'A17']) {
+    assert.throws(() => check({ buttons: [{ ...buttons[0], data }, buttons[1]] }), /только код/)
+  }
+  const long = 'я'.repeat(22)
+  assert.throws(() => check({ rows: [{ key: long }], expectedCodes: [long],
+    buttons: [{ ...buttons[0], data: long }] }), /65 байт/)
+})
+
+test('template output is independent of the file name and the formats read as input', () => {
+  const { checkGeneratorInputs } = require('../skills/quescha-bot/checks/dryrun')
+  assert.doesNotThrow(() => checkGeneratorInputs({ templateOutputs: ['doc', '.DOCX', 'pdf'] }))
+  assert.throws(() => checkGeneratorInputs({ templateOutputs: ['tsv', 'csv', 'xlsx'] }),
+    e => ['tsv', 'csv', 'xlsx'].every(ext => e.message.includes(ext)))
+})
+
+test('check the same callback family before expansion and in the full export', () => {
+  const { checkGeneratorInputs, checkTelegramCallbacks } = require('../skills/quescha-bot/checks/dryrun')
+  const button = { action: 'nextmessage', name: '#{labels}', nextMessage: '#{targets}', data: '#{tokens}' }
+  const limits = { targets: 8, tokens: 46 }
+  const input = { callbackButtons: [button], telegramCallbackBytes: limits,
+    callbackSamples: { targets: ['step0001'], tokens: ['x', 'z'.repeat(30)] } }
+  const action = { conditions: [{ exitbtn: Array(16).fill(button) }] }
+  const whole = { external: [{ name: 'menu', actions: JSON.stringify([action]) }] }
+  assert.throws(() => checkGeneratorInputs(input), /67 байт/)
+  assert.throws(() => checkTelegramCallbacks(whole, limits), /64 байт \(16\).*67 байт/)
+  limits.tokens = 43
+  assert.equal(checkTelegramCallbacks(whole, limits).maxBytes, 64)
+  limits.tokens = 30
+  assert.doesNotThrow(() => checkGeneratorInputs(input))
+  assert.deepEqual(checkTelegramCallbacks(whole, limits), { checked: 16, maxBytes: 51 })
+  input.callbackSamples.tokens = ['x', 'я'.repeat(16)]
+  assert.throws(() => checkGeneratorInputs(input), /tokens.*32 байт/)
+  input.callbackSamples.tokens = ['z'.repeat(31)]
+  assert.throws(() => checkGeneratorInputs(input), /tokens.*31 байт/)
+  delete limits.tokens
+  assert.throws(() => checkGeneratorInputs(input), /нет верхней границы/)
+})
+
+test('generator checks IDs, field schema and condition operators before expansion', () => {
+  const { checkGeneratorInputs } = require('../skills/quescha-bot/checks/dryrun')
+  const input = { blockIds: ['qv0001', 'qv000002', 'qv000002'], documents: [
+    { mode: 'fields', fields: [{ type: 'column', label: 'Статус', key: 'status' }] }
+  ], conditions: ["'#{ready}' = 'yes' AND '#{total}' > '0'"] }
+  assert.throws(() => checkGeneratorInputs(input), err =>
+    ['qv0001', 'Повтор ID', 'status', 'AND'].every(s => err.message.includes(s)))
+  input.blockIds = ['qv000001', 'qv000002']
+  input.documents[0].fields[0].key = 'f_status'
+  input.conditions[0] = "'#{ready}' = 'yes' & '#{total}' > '0'"
+  assert.doesNotThrow(() => checkGeneratorInputs(input))
+  input.documents[0].fields.push({ type: 'column', key: 'f_status', label: 'Статус поставки' })
+  assert.throws(() => checkGeneratorInputs(input), /повторы/)
+})
+
+test('native operators are checked on blocks and non-exit actions, never JS or quoted operands', () => {
+  const bot = starter()
+  const msg = bot.messages[0]
+  const blocks = JSON.parse(msg.message)
+  const c = blocks[0].conditionlist[0]
+  const expr = "'#{a}' = 'yes' AND '#{b}' = 'no'"
+  const native = value => {
+    c.cond = value
+    msg.message = JSON.stringify(blocks)
+    return validateExport(bot).issues.filter(x => x.code === 'E_CONDITION_LOGIC')
+  }
+  for (const op of ['AND', 'OR', '&&', '||', 'ИЛИ', 'and']) {
+    assert.equal(native(expr.replace('AND', op)).length, 1)
+  }
+  for (const op of ['&', '|']) assert.equal(native(expr.replace('AND', op)).length, 0)
+  assert.equal(native("'#{name}' = 'A AND B'").length, 0)
+  const action = { action: { value: 'jscode' }, jscode: { data: 'if (a && b) return' },
+    conditions: [{ exit: false, cond: expr }] }
+  bot.external.push({ id: 731, BotGroupId: bot.groups[0].id, name: 'Проверка', actions: JSON.stringify([action]) })
+  assert.ok(native('')[0].path.endsWith('actions[0].conditions[0].cond'))
+  action.conditions[0].cond = "'#{name}' = 'A OR B'"
+  bot.external.at(-1).actions = JSON.stringify([action])
+  assert.deepEqual(native(''), [])
+})
+
 function reminder (opts = {}) {
   const bot = starter()
   const message = bot.messages[0]

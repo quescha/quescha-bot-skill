@@ -287,3 +287,25 @@ test('совпадают правила для отдельной даты в с
   assert.deepEqual(nativeRisks([{ operations: [{ type: 'list', oplistaction: { value: 'addrow' },
     oplistpoles: [{ pole: 'day', value: "'#{day}'" }] }] }], { day: '2027-05-12' }), [])
 })
+
+test('только свежий выход предыдущего действия, без подстановки в watch', () => {
+  const { runTransitions } = require('../skills/quescha-bot/checks/workflow-transitions')
+  const js = (name, data) => ({ name, action: { value: 'jscode' }, jscode: { data } })
+  const bot = { external: [{ name: 'flow', actions: JSON.stringify([
+    js('input', "varstore.payload = 'confirmed-' + varstore.input; varstore.token = 't-' + varstore.input"),
+    js('check', "varstore.ok = varstore.drafts[0] === 'confirmed-42' && varstore.callback === 't-42'")
+  ]) }] }
+  const seq = { name: 'handoff', store: { ledger: [], input: '42', stale: 'old' }, watch: ['ledger'], steps: [
+    { scenario: 'flow', action: 'input', writes: {}, expect: { payload: 'confirmed-42' } },
+    { scenario: 'flow', action: 'check', writes: {}, fromPrevious: { drafts: ['payload'], callback: 'token' }, expect: { ok: true } }
+  ] }
+  assert.equal(runTransitions(bot, [seq])[0].steps, 2)
+  for (const invalid of [{ ledger: 'payload' }, { callback: 'stale' }, { callback: 'missing' }]) {
+    const x = structuredClone(seq)
+    Object.assign(x.steps[1].fromPrevious, invalid)
+    assert.throws(() => runTransitions(bot, [x]), /подстановка|Нет нового/)
+  }
+  const x = structuredClone(seq)
+  x.steps[1].set = { callback: 't-42' }
+  assert.throws(() => runTransitions(bot, [x]), /подстановка/)
+})
