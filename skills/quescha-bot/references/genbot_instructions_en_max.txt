@@ -3459,6 +3459,8 @@ qb.cfg.listAdd(ctx.lists["Requests"], { "Name": "#{name}", "Phone": "#{phone}" }
     add a row to a list
     Standard plans allow at least 100,000 rows. By default temporary data rotates out the oldest row. For history, access, open obligations or balances set blockOnFull: true on the list record in lists (not in headers or qb.cfg.listAdd). The engine reads the current tariff limit automatically. Do not request an API key or a manual limit. Use a dedicated qb.step for one protected write with branches:[{cond:"#{list_write_ok} = 1",next:"saved"},{cond:"#{list_write_status} = full",next:"full"}], next:"error". Confirm and clear drafts only after success. On full preserve the draft and guide the owner to free space. list_write_status is saved/full/error, list_write_limit is the current limit, list_write_count is the row count after this operation, list_write_added is the number inserted. Check immediately after writing. A protected batch is all or nothing. The lock covers one list append only, not a sequence of actions. Test refusal and two writes competing for one free slot.
 
+A failed protected append transaction sets list_write_status=error. A previously committed append survives failure of the second one. Check the gap, recovery from the original row and retry without a duplicate effect. A write failure alone does not prove a process restart.
+
 qb.cfg.listRead(ctx.lists["Orders"], { "Number": "number", "Sum": "sum" }, filter)
     read rows into variables. If several were selected, the variables become
     ARRAYS. If one row is needed, put last: true in the filter
@@ -3783,6 +3785,8 @@ to breed these places.
 qb.cfg.waitData({ save: { "status": "status" } })
     WAITING for data on a webhook: the scenario stops here until a request comes.
     This is how a mini app and external systems move it
+
+Include only the functions used by each JS action and their dependencies. Do not paste every screen, report and calculation into every branch. Separate steps have no shared JS memory. Do not store executable code in bot data. Preserve fresh permission, version and write-result checks for consequential actions.
 
 qb.cfg.js("varstore['total'] = +varstore['price'] * 2")
     your own JS code. Variables — through varstore['name']

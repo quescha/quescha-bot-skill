@@ -6,7 +6,7 @@ const { readZip, writeBotArchive } = require('./zip')
 const { workflow, hash, routeComparison } = require('../checks/workflow-coverage')
 const {
   loadBot, initWorkspace, importWorkspace, runTests,
-  runMutations, checkBot, summarize
+  runMutations, verifyBuild, checkBot, summarize
 } = require('./workspace')
 
 async function inspect (archive, root, expected) {
@@ -31,7 +31,9 @@ async function publish (root, target, bot) {
     const checked = await inspect(file, root, text)
     if (!checked.ok) return { ...checked, stage: 'inspect' }
     fs.writeFileSync(path.join(root, 'data.txt'), text, 'utf8')
-    fs.renameSync(file, target)
+    const same = fs.existsSync(target) && fs.lstatSync(target).isFile() &&
+      fs.statSync(target).size === archive.bytes && hash(fs.readFileSync(target)) === hash(fs.readFileSync(file))
+    if (!same) fs.renameSync(file, target)
     return { ok: true, archive: { ...archive, output: target, sha256: hash(fs.readFileSync(target)) }, verified: true, summary: checked.summary }
   } finally {
     if (fs.existsSync(file)) fs.unlinkSync(file)
@@ -107,20 +109,23 @@ async function main (args) {
       case 'pack':
       case 'build': {
         const { root, bot } = await loadBot(clean[1] || '.')
-        const validation = await checkBot(root, bot)
+        const config = require('./workspace').readConfig(root)
+        let plan
+        function checkPlan () {
+          plan = workflow(root, { required: config.coverageRequired, requirements: config.requirements || [], design: config.requirements }, 'build')
+          if (plan && command === 'pack') throw Error('Для проекта с планом используйте build с тестами и мутациями')
+          if (plan?.routes) plan.comparison = routeComparison(plan.routes, bot)
+        }
+        const { validation, tests, mutations } = command === 'build'
+          ? await verifyBuild(root, bot, checkPlan) : { validation: await checkBot(root, bot) }
         if (!validation.ok) {
           output = { command, ok: false, stage: 'check', ...validation }
           break
         }
-        const config = require('./workspace').readConfig(root)
-        const plan = workflow(root, { required: config.coverageRequired, requirements: config.requirements || [], design: config.requirements }, 'build')
-        if (plan && command === 'pack') throw Error('Для проекта с планом используйте build с тестами и мутациями')
-        if (plan?.routes) plan.comparison = routeComparison(plan.routes, bot)
+        if (command === 'pack') checkPlan()
         let coverage
         if (command === 'build') {
-          const tests = await runTests(root, bot)
           if (!tests.ok) { output = { command, ok: false, stage: 'test', ...tests }; break }
-          const mutations = await runMutations(root, bot)
           if (!mutations.ok) { output = { command, ok: false, stage: 'mutate', ...mutations }; break }
           coverage = require('./review').coverage(config.requirements, tests, mutations)
           if (!coverage.ok) { output = { command, stage: 'requirements', ...coverage }; break }
@@ -139,7 +144,7 @@ async function main (args) {
       }
       case 'inspect': {
         const archive = required(clean[1], 'Укажите архив: inspect <архив.zip>')
-        const workspace = clean.includes('--workspace') ? required(option(clean, '--workspace'), 'Укажите папку после --workspace') : undefined
+        const workspace = clean.includes('--workspace') ? path.resolve(required(option(clean, '--workspace'), 'Укажите папку после --workspace')) : undefined
         output = { command, archive: path.resolve(archive), ...await inspect(archive, workspace), sha256: hash(fs.readFileSync(archive)) }
         break
       }

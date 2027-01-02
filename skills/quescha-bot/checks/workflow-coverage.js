@@ -23,6 +23,8 @@ function review (matrix, { outcomes, tasks, evidence, requirements }) {
   const items = list(requirements || outcomes)
   const check = (ok, message) => { if (!ok) errors.push(message) }
   check(detail(matrix?.brief) && rows.length, 'Нужны исходное задание brief и contracts')
+  check(!/(?:\d+\s+(?:chars|tokens|characters)\s+truncated|warning:\s*truncated output|output truncated to \d+)/i.test(matrix?.brief || ''),
+    'В brief попала пометка об усечении. Прочитайте исходный раздел файла напрямую до фиксации')
   check(pairs.length, 'Нужна контрольная пара pairs')
   for (const item of items) {
     check(nonempty(item?.id) && !refs.has(item.id), 'Повтор или пропуск id исхода')

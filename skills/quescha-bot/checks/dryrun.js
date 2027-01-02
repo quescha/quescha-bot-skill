@@ -4059,7 +4059,9 @@ function run (datapath, opts) {
   console.log(errors === 0
     ? 'ПРОГОН ПРОЙДЕН. Ошибок нет' + (warns ? ', замечаний: ' + warns : '')
     : 'ОШИБОК: ' + errors + ', замечаний: ' + warns)
+  const jsSize = require('./workflow-source').codeFootprint(bot.external || [])
   return { errors: errors, warns: warns, ...(silentInput.length ? { silentInput } : {}),
+    ...(jsSize.repeatedBytes >= 1024 * 1024 ? { jsSize } : {}),
     ...(nativeText.length ? { nativeText } : {}) }
 }
 

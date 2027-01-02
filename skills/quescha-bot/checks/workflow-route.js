@@ -11,8 +11,10 @@ const strict = new Set(['timer', 'file', 'silent', 'refusal', 'multiple', 'concu
 function expand (target, values = {}, where = '') {
   assert.ok(target, where + ': отсутствует ожидаемый ответ')
   if (target.full) {
-    assert.ok(strict.has(target.full) && Object.keys(target).length === 1, where + ': причина полного ожидания')
-    return target
+    assert.ok(strict.has(target.full), where + ': причина полного ожидания')
+    if (Object.keys(target).length === 1) return target
+    assert.ok(target.full === 'refusal' && Object.keys(target).length === 3 &&
+      target.buttons?.length && Object.hasOwn(target, 'text'), where + ': для отказа нужны текст и кнопки')
   }
   assert.ok(label(target.text) && Array.isArray(target.buttons) && target.buttons.every(label), where + ': экран')
   function fill (s) {
@@ -24,7 +26,7 @@ function expand (target, values = {}, where = '') {
     assert.ok(!/\{\{|\}\}/.test(text), where + ': нераскрытая подстановка')
     return text
   }
-  return { text: fill(target.text), buttons: target.buttons.map(fill) }
+  return { ...(target.full && { full: target.full }), text: fill(target.text), buttons: target.buttons.map(fill) }
 }
 
 // A saved deadline can move relative to the model clock. Only predeclared
@@ -38,6 +40,76 @@ function deadlineValue (due, offset, { format = 'dateTime', round = 'floor' }) {
   const clock = iso.slice(11, 19)
   assert.ok(['dateTime', 'date', 'time'].includes(format))
   return format === 'date' ? day : format === 'time' ? clock : day + ' ' + clock
+}
+
+// Only bind codes read independently from stored records. Display values and
+// typed inputs are linked by the exact model value, never by a loose matcher.
+const alphabets = new Map([['upperDigits', /^[A-Z0-9]+$/], ['digits', /^[0-9]+$/], ['mixed', /^[A-Za-z0-9_-]+$/]])
+function checkCode (rule, value) {
+  const { length, alphabet } = rule
+  assert.ok(typeof value === 'string' && Number.isInteger(length) && length > 0 && length <= 64 &&
+    value.length === length && alphabets.get(alphabet)?.test(value), rule.key + ': неверный формат кода записи')
+  return value
+}
+
+function storedCode (rule, rows) {
+  assert.ok(Array.isArray(rows), rule.key + ': нужен снимок списка')
+  const matches = rows.filter(r => r && Object.entries(rule.where).every(([k, v]) => Object.hasOwn(r, k) && r[k] === v))
+  assert.equal(matches.length, 1, rule.key + ': нужна ровно одна запись по ключу')
+  assert.ok(Object.hasOwn(matches[0], rule.column), rule.key + ': нет колонки кода')
+  const code = checkCode(rule, matches[0][rule.column])
+  assert.equal(rows.filter(r => r && r[rule.column] === code).length, 1, rule.key + ': код не уникален')
+  return code
+}
+
+function codeLinks (route, actions) {
+  const links = new Map(), models = new Set()
+  const deadlines = new Set(route.flatMap(row => row.deadline?.targets.map(t => t.key) || []))
+  for (const source of route) {
+    if (!Object.hasOwn(source, 'recordCode')) continue
+    const rule = source.recordCode
+    const { key, field, column, read, where } = rule
+    assert.deepEqual(Object.keys(rule).sort(), ['alphabet', 'column', 'field', 'key', 'length', 'read', 'where'])
+    assert.ok(key === source.key && [field, column, read].every(k => typeof k === 'string' && valid.test(k)) &&
+      where && typeof where === 'object' && !Array.isArray(where) && Object.keys(where).length &&
+      Object.entries(where).every(([k, v]) => valid.test(k) && k !== column &&
+        (label(v) || Number.isSafeInteger(v) || typeof v === 'boolean')), key + ': нужен независимый ключ записи')
+    const nominal = checkCode(rule, source.values?.[field])
+    assert.ok(!models.has(nominal), key + ': повтор кода модели')
+    models.add(nominal)
+    const inputHash = digest(nominal)
+    for (const row of route) {
+      const show = row.values?.[field] === nominal
+      const input = row.inputHash === inputHash
+      if (!show && !input) continue
+      assert.ok((row === source || links.has(key)) && !links.has(row.key) && !deadlines.has(row.key) &&
+        route.filter(r => r.key === row.key).length === 1 && !(show && input) &&
+        (row !== source || show), row.key + ': код требует уникального шага после выдачи')
+      if (show && actions) assert.ok(actions[row.key]?.text?.includes('{{' + field + '}}'),
+        row.key + ': код должен присутствовать в тексте')
+      links.set(row.key, { rule, input, nominal })
+    }
+  }
+  return links
+}
+
+function withRecordCodes (flow, rules) {
+  assert.ok(Array.isArray(rules) && rules.length && !flow.include && (!flow.variant || flow.variant.kind === 'channel'),
+    'Объявите коды на развёрнутом маршруте до ветвления')
+  const copy = structuredClone(flow)
+  const calculate = () => copy.variant
+    ? require('./stend-variants').validate(copy.actions, copy.route, copy.variant).digest
+    : compile(copy.actions, copy.route).digest
+  assert.equal(calculate(), flow.routeDigest, 'Изменён маршрут до привязки кодов')
+  for (const route of [copy.route, ...(copy.variant ? [copy.variant.alternate] : [])]) {
+    for (const rule of rules) {
+      const row = route.find(r => r.key === rule.key)
+      assert.ok(row && !row.recordCode, 'Нет шага или повтор кода ' + rule.key)
+      row.recordCode = structuredClone(rule)
+    }
+  }
+  copy.routeDigest = calculate()
+  return copy
 }
 
 function validateDeadlines (route) {
@@ -92,12 +164,30 @@ function collector (actions) {
     assert.ok(label(key) && valid.test(key) && Object.hasOwn(actions, key), where + ': нет описания действия')
     const { actor, press, values } = row
     assert.ok(label(actor) || Number.isSafeInteger(actor), where + ': нужен участник')
+    if (row.startPayload !== undefined) {
+      assert.ok(typeof row.startPayload === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(row.startPayload) &&
+        press === undefined && !row.inputHash && !row.field && !row.negative && !row.parallel,
+      where + ': параметр запуска должен быть отдельным от ввода и нажатия')
+    }
     if (press !== undefined) {
       const prior = last.get(String(actor))
       assert.ok(label(press) && prior?.buttons?.filter(b => b === press).length === 1,
         where + ': нет однозначной кнопки «' + press + '» у ' + actor)
     }
     const target = expand(actions[key], values, where)
+    if (row.replay !== undefined) {
+      assert.ok(typeof row.replay?.foreign === 'boolean' && label(row.replay.from) && label(row.replay.press) && press === undefined &&
+        !row.inputHash && !row.field && !row.startPayload && !row.parallel, where + ': неверное действие повтора')
+      if (Object.hasOwn(row.replay, 'repeatOf')) {
+        const first = route.filter(r => r.key === row.replay.repeatOf)
+        assert.ok(!row.replay.foreign && first.length === 1 && first[0].key !== key &&
+          String(first[0].actor) === String(actor) && first[0].press === row.replay.press &&
+          !first[0].replay && !first[0].parallel && !target.full,
+        where + ': повтору нужен исходный успешный шаг того же участника и та же кнопка')
+        assert.deepEqual(target, expand(actions[first[0].key], first[0].values, where),
+          where + ': повтор изменил исходную квитанцию')
+      } else assert.ok(target.full === 'refusal' && target.text, where + ': повтору нужен точный отказ')
+    }
     last.set(String(actor), target)
     counts[key] = (counts[key] || 0) + 1
     route.push(row)
@@ -105,7 +195,11 @@ function collector (actions) {
   }
   function finish () {
     assert.ok(route.length, 'Пустой маршрут модели')
+    for (const step of route) {
+      if (step.replay?.repeatOf) assert.equal(counts[step.replay.repeatOf], 1, 'Неоднозначный исходный шаг повтора')
+    }
     validateDeadlines(route)
+    if (route.some(row => Object.hasOwn(row, 'recordCode'))) codeLinks(route, actions)
     return { counts: { ...counts }, steps: route.length, digest: digest({ route, screens: route.map(r => actions[r.key]) }) }
   }
   return { add, finish }
@@ -160,7 +254,7 @@ async function rehearse ({ actions, drive, model, cases, evaluate, human, steps,
       busy = true
       const { actor, press, input, values, check } = args
       const row = { key, actor }
-      for (const k of ['as', 'field', 'negative']) if (args[k] !== undefined) row[k] = args[k]
+      for (const k of ['as', 'field', 'negative', 'startPayload', 'replay']) if (args[k] !== undefined) row[k] = args[k]
       if (press !== undefined) row.press = press
       if (values !== undefined) row.values = structuredClone(values)
       if (Object.hasOwn(args, 'input')) {
@@ -172,6 +266,10 @@ async function rehearse ({ actions, drive, model, cases, evaluate, human, steps,
       const actual = await model(key, structuredClone({ actor, press, input }))
       if (target.full) {
         assert.equal(typeof check, 'function', key + ': нужна предметная проверка полного ожидания')
+        if (target.full === 'refusal' && target.text) {
+          assert.equal(actual?.text, target.text, key + ': текст отказа')
+          assert.deepEqual(actual.buttons, target.buttons, key + ': кнопки отказа')
+        }
       } else {
         assert.deepEqual(actual, target, key + ': ответ модели отличается от эталона')
       }
@@ -195,8 +293,20 @@ async function rehearse ({ actions, drive, model, cases, evaluate, human, steps,
 
 function cursor (route) {
   let index = 0, invalid = false, pending, current
-  const bindings = new Map()
+  const bindings = new Map(), codes = new Map()
+  const links = route.some(row => row.recordCode) ? codeLinks(route) : new Map()
   return {
+    bindRecordCode (key, rows) {
+      try {
+        const source = route[index]
+        assert.ok(!invalid && !pending && source?.key === key && source.recordCode && !codes.has(key),
+          'Код можно получить только перед объявленным шагом ' + key)
+        const code = storedCode(source.recordCode, rows)
+        assert.ok(![...codes.values()].includes(code), key + ': повтор выданного кода')
+        codes.set(key, code)
+        return code
+      } catch (e) { invalid = true; throw e }
+    },
     current: () => current,
     bindDeadline (key, evidence) {
       try {
@@ -213,6 +323,12 @@ function cursor (route) {
       try {
         assert.ok(!pending, 'Сначала подтвердите фактический срок ' + current?.key)
         let r = route[index++]
+        if (links.has(key) && r?.key === key) {
+          const { rule, input } = links.get(key)
+          assert.ok(codes.has(rule.key), key + ': не прочитан код из списка')
+          const code = codes.get(rule.key)
+          r = input ? { ...r, inputHash: digest(code) } : { ...r, values: { ...r.values, [rule.field]: code } }
+        }
         if (bindings.has(key) && r?.key === key) {
           const { target, value } = bindings.get(key)
           r = target.input ? { ...r, inputHash: digest(value) } : { ...r, values: { ...r.values, [target.field]: value } }
@@ -221,6 +337,8 @@ function cursor (route) {
         pending = r?.deadline
         const where = 'Шаг ' + index + ': ' + key
         assert.ok(!invalid && r && r.key === key, where + ', ожидался ' + r?.key)
+        assert.deepEqual(meta?.replay, r.replay, where + ': другой повтор кнопки')
+        assert.equal(meta?.startPayload, r.startPayload, where + ': другой параметр запуска')
         if (!meta) assert.ok(!r.inputHash && !r.press, where + ': используйте send или press')
         if (meta) {
           assert.ok(meta.actor?.id != null, where + ': отсутствует участник')
@@ -259,4 +377,4 @@ function independentGroups (items, groupOf, idOf) {
   return [...groups].map(([name, items]) => ({ name, items }))
 }
 
-module.exports = { withDeadline, elapsedDeadline, rehearse, compile, cursor, expand, checkSteps, independentGroups }
+module.exports = { withRecordCodes, storedCode, withDeadline, elapsedDeadline, rehearse, compile, cursor, expand, checkSteps, independentGroups }

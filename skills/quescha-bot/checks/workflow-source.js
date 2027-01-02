@@ -77,4 +77,63 @@ async function checkAssignment ({ input, expected, changes }, observe) {
   return require('./workflow-cases').checkEvidence({ input, expected, variants: changes }, observe)
 }
 
-module.exports = { checkAttachments, checkDocument, checkAssignment, validBlockId, unsupportedLogic }
+// Assemble declared fragments without evaluating them or modifying existing
+// programs. Dependencies come from the author, never inferred from JS text.
+function actionSource (parts, roots, body) {
+  assert.ok(parts && Array.isArray(roots) && typeof body === 'string' && body.trim())
+  const out = [], seen = new Set(), stack = new Set()
+  function emit (key) {
+    assert.ok(typeof key === 'string' && Object.hasOwn(parts, key), 'Нет части действия ' + key)
+    if (seen.has(key)) return
+    assert.ok(!stack.has(key), 'Цикл частей действия ' + key)
+    stack.add(key)
+    const { code, needs = [] } = parts[key]
+    assert.ok(typeof code === 'string' && code.trim() && Array.isArray(needs))
+    for (const dep of needs) emit(dep)
+    out.push(code)
+    stack.delete(key)
+    seen.add(key)
+  }
+  for (const key of roots) emit(key)
+  return [...out, body].join('\n;\n')
+}
+
+// Advisory only. Count a common prefix once per group, leave code and
+// criteria untouched. Never print source, runtime values or customer text.
+function codeFootprint (scenarios) {
+  const groups = new Map()
+  let count = 0, bytes = 0
+  for (const scenario of scenarios) {
+    const actions = typeof scenario.actions === 'string' ? JSON.parse(scenario.actions) : scenario.actions
+    if (!Array.isArray(actions)) continue
+    for (const action of actions) {
+      const text = action?.jscode?.data
+      if (action?.action?.value !== 'jscode' || typeof text !== 'string') continue
+      count++
+      bytes += Buffer.byteLength(text)
+      if (text.length < 8192) continue
+      const key = text.slice(0, 8192)
+      const batch = groups.get(key)
+      if (!batch) {
+        groups.set(key, { first: text, length: text.length, copies: 1 })
+        continue
+      }
+      let end = 8192
+      const n = Math.min(batch.length, text.length)
+      while (end < n && text.charCodeAt(end) === batch.first.charCodeAt(end)) end++
+      batch.length = end
+      batch.copies++
+    }
+  }
+  let repeatedBytes = 0, largest
+  for (const { first, length, copies } of groups.values()) {
+    if (copies < 2) continue
+    const prefixBytes = Buffer.byteLength(first.slice(0, length))
+    const repeated = prefixBytes * (copies - 1)
+    if (!largest || repeated > largest.repeated) largest = { copies, prefixBytes, repeated }
+    repeatedBytes += repeated
+  }
+  return { count, bytes, repeatedBytes, largest }
+}
+
+module.exports = { actionSource, codeFootprint, checkAttachments, checkDocument, checkAssignment, validBlockId, unsupportedLogic }

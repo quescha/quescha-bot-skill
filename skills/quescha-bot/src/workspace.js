@@ -141,17 +141,20 @@ async function runTests (dir, bot, { mutation = false } = {}) {
   // Mutants must still be caught by the real named assertions. The baseline is rehearsed first.
   if (rehearsal && !mutation) {
     const { rehearse } = require('../checks/workflow-route')
+    const failures = []
     for (const [mode, name] of Object.entries(rehearsal)) {
       const matches = checks.filter(c => c?.name === name)
       if (matches.length !== 1 || typeof matches[0].rehearsal !== 'function') {
-        throw Error(mode + ': нужен один тест ' + name + ' с функцией rehearsal(bot)')
+        failures.push(Error(mode + ': нужен один тест ' + name + ' с функцией rehearsal(bot)'))
+        continue
       }
       try {
         const flow = await rehearse({ ...await matches[0].rehearsal(structuredClone(bot)), human })
         if (human) humanRoutes.push(require('../checks/workflow-human').route(human, flow))
         routes.set(name, { mode, steps: flow.route.length, counts: flow.counts, digest: flow.routeDigest })
-      } catch (error) { throw Error('rehearsal ' + name + ': ' + error.message) }
+      } catch (error) { failures.push(Error('rehearsal ' + name + ': ' + error.message, { cause: error })) }
     }
+    if (failures.length) throw new AggregateError(failures, failures.map(e => e.message).join('\n'))
     if (human) require('../checks/workflow-human').coverage(human, humanRoutes)
     checks.sort((a, b) => Number(b.name === rehearsal.smoke) - Number(a.name === rehearsal.smoke))
   }
@@ -180,11 +183,26 @@ async function runTests (dir, bot, { mutation = false } = {}) {
     ...(routes.size && { rehearsal: [...routes.values()] }) }
 }
 
-async function runMutations (dir, original) {
+// A build and a standalone mutation check both validate a fresh baseline.
+// No external skip flag, no cache across commands or bot revisions.
+async function verifyBuild (dir, original, beforeTests) {
   const root = resolveWorkspace(dir)
   const config = readConfig(root)
-  const baseline = await checkBot(root, original)
-  if (!baseline.ok || !(await runTests(root, original)).ok) throw new Error('До мутаций исправьте проверки и тесты исходного бота')
+  const validation = await checkBot(root, original)
+  if (!validation.ok) return { validation }
+  if (beforeTests) beforeTests()
+  const tests = await runTests(root, original)
+  if (!tests.ok) return { validation, tests }
+  return { validation, tests, mutations: await mutationChecks(root, config, original) }
+}
+
+async function runMutations (dir, original) {
+  const { mutations } = await verifyBuild(dir, original)
+  if (!mutations) throw new Error('До мутаций исправьте проверки и тесты исходного бота')
+  return mutations
+}
+
+async function mutationChecks (root, config, original) {
   const mutations = await loadChecks(path.join(root, config.mutations))
   if (!mutations.length) throw new Error('mutations.js пуст: добавьте хотя бы одну контрольную поломку')
   const results = []
@@ -291,6 +309,6 @@ function genericMutations () {
 
 module.exports = {
   DEFAULT_CONFIG, resolveWorkspace, readConfig, readBot, loadBot, writeBot, initWorkspace,
-  importWorkspace, runTests, runMutations, checkBot, summarize, readJson, safeRelative,
+  importWorkspace, runTests, runMutations, verifyBuild, checkBot, summarize, readJson, safeRelative,
   slugify, pathToFileURL
 }

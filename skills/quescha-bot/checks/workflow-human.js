@@ -62,6 +62,24 @@ function inputPrompt (field, prefix = '', exampleLabel = 'Например') {
   return text
 }
 
+// A complete multiline example is a single logical part of the ending.
+function ending (field, prompt) {
+  const split = value => plain(value).split(/\r?\n/).map(plain).filter(Boolean)
+  const lines = split(prompt)
+  const sample = field.format ? split(field.example) : []
+  if (sample.length > 1) {
+    const tail = lines.slice(-sample.length)
+    const complete = tail.length === sample.length && tail[0].endsWith(sample[0]) &&
+      tail.slice(1).every((s, i) => s === sample[i + 1])
+    const question = complete && (lines[lines.length - sample.length - 1]?.includes(field.ask) ||
+      tail[0].slice(0, -sample[0].length).includes(field.ask))
+    return { question, example: complete }
+  }
+  const last = lines.slice(-2)
+  return { question: last.some(s => s.includes(field.ask)),
+    example: !field.format || last.some(s => s.includes(field.example)) }
+}
+
 // Source-only diagnostic. Dynamic values can change the last two lines.
 // The observer must still verify the actual response to the same participant.
 function reviewPrompts (bot, spec) {
@@ -73,8 +91,8 @@ function reviewPrompts (bot, spec) {
     const text = raw.replace(/#\{[^}]+\}|\[(?:Actions|External)\]/g, '')
     for (const [key, f] of formats) {
       if (!text.includes(f.ask)) continue
-      const end = text.split('\n').map(plain).filter(Boolean).slice(-2)
-      if (!end.some(line => line.includes(f.ask)) || !end.some(line => line.includes(f.example))) {
+      const end = ending(f, text)
+      if (!end.question || !end.example) {
         findings.add(id + '/' + key)
       }
     }
@@ -157,10 +175,9 @@ function inspect (bot, spec) {
 }
 
 function ask (field, prompt, key) {
-  const end = plain(prompt).split(/\n/).map(plain).filter(Boolean).slice(-2)
-  assert.ok(end.some(line => line.includes(field.ask)), key + ': перед вводом покажите в конце сообщения, что нужно прислать')
-  if (field.format) assert.ok(end.some(line => line.includes(field.example)),
-    key + ': покажите пример специального формата рядом с вопросом')
+  const end = ending(field, prompt)
+  assert.ok(end.question, key + ': перед вводом покажите в конце сообщения, что нужно прислать')
+  assert.ok(end.example, key + ': покажите пример специального формата рядом с вопросом')
 }
 
 function route (spec, flow) {
@@ -190,9 +207,17 @@ function route (spec, flow) {
       assert.ok(field && r.inputHash && !r.press, r.key + ': свяжите ручной ввод с human.inputs через field')
       assert.equal(field.role, role, r.key + ': другая роль заполняет поле')
       ask(field, last.get(id), r.field)
-      // A full refusal has no model text. Keep the previous question only
-      // for a retry. The observer verifies the actual new prompt separately.
-      if (r.negative) continue
+      // Legacy refusals have no model text. A declared screen must repeat
+      // the question before the series, in addition to the live observer.
+      if (r.negative && !action.text) continue
+      if (r.negative) {
+        const prompt = expand(action, r.values, r.key).text
+        ask(field, prompt, r.field)
+        assert.ok(!machine(prompt) && (!setup.test(prompt) || spec.roles.some(x => x.name === role && x.owner === true)),
+          r.key + ': проверьте инструкцию при повторе')
+        last.set(id, prompt)
+        continue
+      }
       const seen = entered.get(id) || new Map()
       if (editing.delete(id) && seen.has(r.field) && seen.get(r.field) !== r.inputHash && !field.lookup) corrected = true
       seen.set(r.field, r.inputHash)
@@ -243,6 +268,28 @@ function input (value, row) {
   }
 }
 
+// The model fixes a launch parameter separately from a typed field. The same
+// parameter must reach the expected private actor on both native transports.
+function checkStart (channel, body, row) {
+  const payload = row?.startPayload
+  if (payload === undefined) return false
+  assert.ok(typeof payload === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(payload) &&
+    row.actor != null && !row.inputHash && !row.field && !row.negative && !row.press,
+  'Ссылка запуска требует участника и отдельного параметра')
+  const actor = String(row.actor)
+  if (channel === 'tg') {
+    const msg = body.message
+    assert.ok(msg?.chat?.type === 'private' && msg.from?.id != null && msg.chat.id != null &&
+      String(msg.chat.id) === actor && String(msg.from.id) === actor && !body.callback_query &&
+      msg.text === '/start ' + payload, row.key + ': не совпадает ссылка запуска Telegram или её получатель')
+  } else {
+    assert.ok(channel === 'max' && body.update_type === 'bot_started' && body.user?.user_id != null &&
+      body.chat_id != null && String(body.user.user_id) === actor && String(body.chat_id) === actor &&
+      body.payload === payload, row.key + ': не совпадает ссылка запуска MAX или её получатель')
+  }
+  return true
+}
+
 function observer (spec) {
   const last = new Map(), roles = new Map()
   let invalid = false
@@ -256,6 +303,7 @@ function observer (spec) {
       const actor = channel === 'tg' ? (msg?.chat?.id ?? body.callback_query?.from?.id)
         : (body.callback?.user?.user_id ?? msg?.sender?.user_id ?? body.chat_id)
       if (row?.as && actor != null && String(actor) === String(row.actor)) roles.set(String(actor), row.as)
+      if (checkStart(channel, body, row)) return
       if (!filled(text) || (text === '/start' && !row?.inputHash)) return
       const id = String(actor)
       assert.ok(row && String(row.actor) === id, 'Ввод вне маршрута участника')
@@ -292,4 +340,4 @@ function checkOwnerScreens (blocks, human) {
   }
 }
 
-module.exports = { design, inspect, checkOwnerScreens, inputPrompt, reviewPrompts, reviewRetries, machine, input, route, coverage, coverageGaps, observer }
+module.exports = { checkStart, design, inspect, checkOwnerScreens, inputPrompt, reviewPrompts, reviewRetries, machine, input, route, coverage, coverageGaps, observer }

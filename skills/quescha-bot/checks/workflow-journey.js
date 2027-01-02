@@ -17,10 +17,16 @@ function journey (steps) {
   checkSteps(rows)
   const started = new Set()
   for (const s of rows) {
-    const names = ['start', 'press', 'input', 'upload'].filter(k => Object.hasOwn(s, k))
-    assert.equal(names.length, 1, s.key + ': одно действие start, press, input или upload')
+    const names = ['start', 'press', 'input', 'upload', 'replay'].filter(k => Object.hasOwn(s, k))
+    assert.equal(names.length, 1, s.key + ': одно действие start, press, input, upload или replay')
     assert.ok(s.actor?.id != null, s.key + ': нужен actor с id')
+    if (s.startPayload !== undefined) assert.equal(s.start, true, s.key + ': startPayload только при запуске')
     if (names[0] === 'start') assert.equal(s.start, true)
+    if (names[0] === 'replay') {
+      assert.ok(typeof s.replay?.from === 'string' && s.replay.from.trim() &&
+        typeof s.replay.press === 'string' && s.replay.press.trim() && s.fact,
+      s.key + ': нужен сохранённый ответ, кнопка и проверка результата')
+    }
     if (names[0] === 'press') {
       assert.ok(typeof s.press === 'string' && s.press.trim() && started.has(String(s.actor.id)),
         s.key + ': нет предыдущего ответа этому участнику')
@@ -36,7 +42,7 @@ function journey (steps) {
 
   function event (s) {
     const e = { key: s.key, actor: structuredClone(s.actor) }
-    for (const k of ['start', 'press', 'input', 'upload']) if (Object.hasOwn(s, k)) e[k] = structuredClone(s[k])
+    for (const k of ['start', 'press', 'input', 'upload', 'startPayload', 'replay']) if (Object.hasOwn(s, k)) e[k] = structuredClone(s[k])
     return e
   }
 
@@ -68,7 +74,7 @@ function journey (steps) {
       drive: async step => {
         for (const s of rows) {
           const args = { actor: s.actor.id, check: reply => verify(s, facts, reply, index) }
-          for (const k of ['press', 'input', 'values', 'as', 'field', 'negative']) {
+          for (const k of ['press', 'input', 'values', 'as', 'field', 'negative', 'startPayload', 'replay']) {
             if (Object.hasOwn(s, k)) args[k] = structuredClone(s[k])
           }
           if (s.upload) args.input = s.upload.name
@@ -82,13 +88,14 @@ function journey (steps) {
   // Only the real driver checks native replies. Never substitute the model response.
   async function execute (ui, { actions, facts = {} }) {
     prepare(actions, facts)
+    assert.ok(!rows.some(s => s.replay), 'Для сохранённых кнопок используйте executeScript')
     const last = new Map()
     for (const [i, original] of rows.entries()) {
       const s = structuredClone(original)
       const { key, actor, values } = s
       const id = String(actor.id)
       let reply
-      if (s.start) reply = await ui.start(key, actor, values)
+      if (s.start) reply = await ui.start(key, actor, values, s.startPayload)
       else if (s.press) reply = await ui.press(key, actor, last.get(id), s.press, values)
       else if (s.upload) reply = await ui.upload(key, actor, s.upload, values)
       else reply = await ui.send(key, actor, s.input, values)
